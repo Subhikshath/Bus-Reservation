@@ -6,7 +6,7 @@ import java.util.List;
 
 @Data
 public class BookingDTO {
-    private String userEmail;  // The logged-in user email
-    private Long busId;        // The bus to book
-    private List<String> seatNumbers; // Multiple seat numbers
+
+    private Long tripId;                // Trip ID to book seats on
+    private List<String> seatNumbers;   // Seats to book
 }
