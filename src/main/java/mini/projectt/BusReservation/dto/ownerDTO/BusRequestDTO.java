@@ -1,6 +1,7 @@
 package mini.projectt.BusReservation.dto.ownerDTO;
 
 import java.time.LocalDate;
+import java.util.List;
 
 public record BusRequestDTO(
         String busNo,
@@ -10,6 +11,8 @@ public record BusRequestDTO(
         String layout,
         int totalSeats,
 
+         List<String> genderRestrictedSeats, // ["1A","1B"]
+         
         // Features
         boolean wifi,
         boolean chargingPoint,

@@ -1,9 +1,11 @@
 package mini.projectt.BusReservation.repository;
 
 import mini.projectt.BusReservation.dto.ownerDTO.OwnerTripAnalyticsDTO;
+import mini.projectt.BusReservation.enums.GenderRestriction;
 import mini.projectt.BusReservation.enums.TripType;
 import mini.projectt.BusReservation.model.bus.Bus;
 import mini.projectt.BusReservation.model.trip.Trip;
+import mini.projectt.BusReservation.model.trip.TripSeat;
 
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
@@ -12,6 +14,7 @@ import org.springframework.stereotype.Repository;
 
 
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
 
@@ -74,5 +77,11 @@ public interface TripRepository extends JpaRepository<Trip, Long> {
 """)
 int findTotalSeatsByTrip(@Param("tripId") Long tripId,
                          @Param("ownerId") Long ownerId);
+
+
+
+
+
+
 
 }

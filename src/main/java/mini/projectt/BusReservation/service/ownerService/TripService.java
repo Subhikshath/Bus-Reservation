@@ -36,64 +36,17 @@ public class TripService {
     private BusService busService;
 
     /* =================== ADD TRIP =================== */
-    @Transactional
-    public Trip addTrip(TripDTO dto) {
+   @Transactional
+public Trip addTrip(TripDTO dto) {
 
-        Bus bus = busService.getBusByIdentifier(dto.getBusNo(), dto.getBusName());
-        if (bus == null) throw new RuntimeException("Bus not found");
-
-        Trip trip = new Trip();
-        trip.setBus(bus);
-        trip.setSource(dto.getSource());
-        trip.setDestination(dto.getDestination());
-        trip.setDepartureTime(dto.getDepartureTime());
-        trip.setArrivalTime(dto.getArrivalTime());
-        trip.setPrice(dto.getPrice());
-        trip.setAvailableSeats(bus.getTotalSeats());
-        trip.setRemainingSeats(bus.getTotalSeats());
-
-        if (dto.getTripType() == TripType.DAILY) {
-            trip.setTripType(TripType.DAILY);
-            trip.setTravelDate(null);
-        } else {
-            trip.setTripType(TripType.ONE_TIME);
-            trip.setTravelDate(dto.getTravelDate());
-        }
-
-        Trip savedTrip = tripRepository.save(trip);
-
-        // ✅ FETCH BUS SEATS EXPLICITLY (IMPORTANT)
-        List<BusSeat> busSeats = busSeatRepository.findByBus_Id(bus.getId());
-
-        if (busSeats.isEmpty()) {
-            throw new RuntimeException("❌ No seats found for bus " + bus.getId());
-        }
-
-        List<TripSeat> tripSeats = new ArrayList<>();
-
-        for (BusSeat busSeat : busSeats) {
-            TripSeat ts = new TripSeat();
-            ts.setTrip(savedTrip);
-            ts.setBus(bus);
-            ts.setBusSeat(busSeat);
-
-            ts.setSeatNumber(busSeat.getSeatNumber());
-            ts.setSeatPosition(busSeat.getSeatPosition());
-            ts.setSeatType(busSeat.getSeatType());
-            ts.setSeatLevel(busSeat.getSeatLevel());
-            ts.setSeatRow(busSeat.getSeatRow());
-            ts.setSeatBatch(busSeat.getSeatBatch());
-            ts.setStatus(SeatStatus.AVAILABLE);
-
-
-            tripSeats.add(ts);
-        }
-
-        // ✅ SAVE IN BULK (FASTER + SAFER)
-        tripSeatRepository.saveAll(tripSeats);
-
-        return savedTrip;
+    Bus bus = busService.getBusByIdentifier(dto.getBusNo(), dto.getBusName());
+    if (bus == null) {
+        throw new RuntimeException("Bus not found");
     }
+
+    return createTripAndSeats(dto, bus);
+}
+
 
 
     /* =================== DELETE TRIP =================== */
@@ -203,4 +156,73 @@ public class TripService {
 
         return result;
     }
+
+
+   @Transactional
+public Trip addTripFromRequest(TripDTO dto, Bus bus) {
+
+    if (bus == null) {
+        throw new RuntimeException("Bus not attached to request");
+    }
+
+    return createTripAndSeats(dto, bus);
+}
+
+@Transactional
+private Trip createTripAndSeats(TripDTO dto, Bus bus) {
+
+    if (bus == null) {
+        throw new RuntimeException("Bus not found");
+    }
+
+    Trip trip = new Trip();
+    trip.setBus(bus);
+    trip.setSource(dto.getSource());
+    trip.setDestination(dto.getDestination());
+    trip.setDepartureTime(dto.getDepartureTime());
+    trip.setArrivalTime(dto.getArrivalTime());
+    trip.setPrice(dto.getPrice());
+    trip.setAvailableSeats(bus.getTotalSeats());
+    trip.setRemainingSeats(bus.getTotalSeats());
+
+    if (dto.getTripType() == TripType.DAILY) {
+        trip.setTripType(TripType.DAILY);
+        trip.setTravelDate(null);
+    } else {
+        trip.setTripType(TripType.ONE_TIME);
+        trip.setTravelDate(dto.getTravelDate());
+    }
+
+    Trip savedTrip = tripRepository.save(trip);
+
+    // 🔥 Generate trip seats
+    List<BusSeat> busSeats = busSeatRepository.findByBus_Id(bus.getId());
+    if (busSeats.isEmpty()) {
+        throw new RuntimeException("No seats found for bus " + bus.getId());
+    }
+
+    List<TripSeat> tripSeats = new ArrayList<>();
+
+    for (BusSeat busSeat : busSeats) {
+        TripSeat ts = new TripSeat();
+        ts.setTrip(savedTrip);
+        ts.setBus(bus);
+        ts.setBusSeat(busSeat);
+        ts.setSeatNumber(busSeat.getSeatNumber());
+        ts.setSeatPosition(busSeat.getSeatPosition());
+        ts.setSeatType(busSeat.getSeatType());
+        ts.setSeatLevel(busSeat.getSeatLevel());
+        ts.setSeatRow(busSeat.getSeatRow());
+        ts.setSeatBatch(busSeat.getSeatBatch());
+        ts.setStatus(SeatStatus.AVAILABLE);
+        tripSeats.add(ts);
+    }
+
+    tripSeatRepository.saveAll(tripSeats);
+
+    return savedTrip;
+}
+
+
+
 }

@@ -10,6 +10,7 @@ import com.fasterxml.jackson.annotation.JsonIgnore;
 
 import mini.projectt.BusReservation.model.auth.User;
 import mini.projectt.BusReservation.model.trip.Trip;
+import mini.projectt.BusReservation.model.trip.TripInstance;
 import mini.projectt.BusReservation.model.trip.TripSeat;
 
 
@@ -92,6 +93,11 @@ private Trip trip;
     @Column(name = "cancel_reason")
 private String cancelReason;
 
+@ManyToOne(fetch = FetchType.LAZY, optional = false)
+@JoinColumn(name = "trip_instance_id", nullable = false)
+private TripInstance tripInstance;
+
+
     @PrePersist
     public void prePersist() {
         LocalDateTime now = LocalDateTime.now();
@@ -105,4 +111,13 @@ private String cancelReason;
         this.cancelTime = now;
         this.cancelDate = now.toLocalDate();
     }
+
+    public TripInstance getTripInstance() {
+    return tripInstance;
+}
+
+public void setTripInstance(TripInstance tripInstance) {
+    this.tripInstance = tripInstance;
+}
+
 }

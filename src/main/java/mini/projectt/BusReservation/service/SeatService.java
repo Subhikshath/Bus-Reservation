@@ -2,10 +2,14 @@ package mini.projectt.BusReservation.service;
 
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
+import mini.projectt.BusReservation.dto.adminDTO.TripDTO;
 import mini.projectt.BusReservation.dto.adminDTO.TripSeatResponseDTO;
 import mini.projectt.BusReservation.enums.SeatStatus;
+import mini.projectt.BusReservation.enums.TripType;
 // import mini.projectt.BusReservation.model.*;
 import mini.projectt.BusReservation.repository.*;
+import mini.projectt.BusReservation.service.seat.GenderRestrictionValidator;
+
 import org.apache.commons.lang3.RandomStringUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -15,6 +19,7 @@ import org.springframework.transaction.annotation.Transactional;
 import mini.projectt.BusReservation.model.auth.User;
 import mini.projectt.BusReservation.model.booking.Bookings;
 import mini.projectt.BusReservation.model.bus.Bus;
+import mini.projectt.BusReservation.model.bus.BusSeat;
 import mini.projectt.BusReservation.model.trip.Trip;
 import mini.projectt.BusReservation.model.trip.TripSeat;
 
@@ -26,7 +31,7 @@ import java.util.stream.Collectors;
 
 @Service
 public class SeatService {
-
+private BusSeatRepository busSeatRepository;
     @Autowired
     private   TripSeatRepository tripSeatRepository;
 
@@ -34,6 +39,8 @@ public class SeatService {
     private final UserRepository userRepository;
     private final TripRepository tripRepository;
 
+    @Autowired
+private GenderRestrictionValidator genderValidator;
 
     @Autowired
     private PricingService pricingService;
@@ -155,57 +162,72 @@ public class SeatService {
      * - FEMALE: 10 minutes hold + blocks adjacent seats, requires confirmation
      * - MALE: 5 minutes hold, no adjacent blocking
      */
-    @Transactional
-    public Map<String, Object> holdSeat(Long tripId, String seatNumber, Long userId, String gender) {
-        // Validate inputs
-        if (tripId == null || seatNumber == null || seatNumber.isBlank() || userId == null) {
-            return Map.of("success", false, "message", "Invalid input parameters");
-        }
-        if (gender == null || gender.isBlank()) {
-            gender = "N"; // Default to "N" if not provided
-        }
+  @Transactional
+public Map<String, Object> holdSeat(
+        Long tripId,
+        String seatNumber,
+        Long userId,
+        String gender
+) {
 
-        LocalDateTime now = LocalDateTime.now();
-        boolean isFemale = "F".equalsIgnoreCase(gender);
+    /* ------------------ Validation ------------------ */
+    if (tripId == null || seatNumber == null || seatNumber.isBlank() || userId == null) {
+        return Map.of("success", false, "message", "Invalid input parameters");
+    }
 
-        // Use pessimistic locking to prevent concurrent modifications
-        TripSeat seat = tripSeatRepository
-                .findByTripIdAndSeatNumberForUpdate(tripId, seatNumber)
-                .orElseThrow(() -> new NoSuchElementException("Seat not found for tripId: " + tripId + ", seatNumber: " + seatNumber));
+    if (gender == null || gender.isBlank()) {
+        gender = "N";
+    }
 
-        // 🚫 Already booked - cannot hold
-        if (seat.getStatus() == SeatStatus.BOOKED) {
-            return Map.of("success", false, "message", "Seat already booked");
-        }
+    LocalDateTime now = LocalDateTime.now();
+    boolean isFemale = "F".equalsIgnoreCase(gender);
 
-        // 🔒 Already held by another user - check from database
-        if (seat.getStatus() == SeatStatus.HELD
-                && seat.getHoldExpiry() != null
-                && seat.getHoldExpiry().isAfter(now)
-                && !Objects.equals(seat.getHoldUserId(), userId)) {
-
-            long remain = Duration.between(now, seat.getHoldExpiry()).toMinutes();
-            return Map.of(
-                    "success", false,
-                    "message", "Seat already held. Remaining " + remain + " min"
+    /* ------------------ Lock seat ------------------ */
+    TripSeat seat = tripSeatRepository
+            .findByTripIdAndSeatNumberForUpdate(tripId, seatNumber)
+            .orElseThrow(() ->
+                    new NoSuchElementException(
+                            "Seat not found for tripId: " + tripId + ", seatNumber: " + seatNumber
+                    )
             );
-        }
 
-        // ⏱ Hold duration: FEMALE = 10 min, MALE = 5 min
-        int holdMinutes = isFemale ? 10 : 5;
+    /* 🚫 Already booked */
+    if (seat.getStatus() == SeatStatus.BOOKED) {
+        return Map.of("success", false, "message", "Seat already booked");
+    }
 
-        // ✅ Hold main seat using database fields
-        seat.markAsHeld(userId, holdMinutes);
-        tripSeatRepository.save(seat);
+    /* 🔐 Gender restriction check */
+    genderValidator.validate(seat, gender);
 
-        // 👩 Female adjacent block - block nearby seats for gender safety
-        List<String> blockedSeats = new ArrayList<>();
-        if (isFemale) {
-            List<String> nearbySeatNumbers = getNearbySeats(tripId, seatNumber);
-            List<TripSeat> nearbySeats = tripSeatRepository.findNearbySeats(tripId, nearbySeatNumbers);
+    /* 🔒 Already held by another user */
+    if (seat.getStatus() == SeatStatus.HELD
+            && seat.getHoldExpiry() != null
+            && seat.getHoldExpiry().isAfter(now)
+            && !Objects.equals(seat.getHoldUserId(), userId)) {
+
+        long remain = Duration.between(now, seat.getHoldExpiry()).toMinutes();
+        return Map.of(
+                "success", false,
+                "message", "Seat already held. Remaining " + remain + " min"
+        );
+    }
+
+    /* ------------------ Hold logic ------------------ */
+    int holdMinutes = isFemale ? 10 : 5;
+    seat.markAsHeld(userId, holdMinutes);
+    tripSeatRepository.save(seat);
+
+    /* ------------------ FEMALE ADJACENT BLOCKING ------------------ */
+    List<String> blockedSeats = new ArrayList<>();
+
+    if (isFemale) {
+        List<String> nearbySeatNumbers = getNearbySeats(tripId, seatNumber);
+
+        if (!nearbySeatNumbers.isEmpty()) {
+            List<TripSeat> nearbySeats =
+                    tripSeatRepository.findNearbySeats(tripId, nearbySeatNumbers);
 
             for (TripSeat nearby : nearbySeats) {
-                // Only block if available (don't override existing bookings/holds)
                 if (nearby.getStatus() == SeatStatus.AVAILABLE) {
                     nearby.markAsGenderHeld("F", userId, holdMinutes);
                     blockedSeats.add(nearby.getSeatNumber());
@@ -213,414 +235,434 @@ public class SeatService {
             }
             tripSeatRepository.saveAll(nearbySeats);
         }
-
-        Trip trip = tripRepository.findById(tripId).orElseThrow();
-        Bus bus = trip.getBus();
-
-        // Build response with required fields
-        Map<String, Object> response = new HashMap<>();
-        response.put("success", true);
-        response.put("seatDetails", Map.of(
-                "seatId", seat.getId(),
-                "seatNumber", seat.getSeatNumber(),
-                "status", seat.getStatus().name(),
-                "holdExpiry", seat.getHoldExpiry()
-        ));
-        response.put("tripDetails", Map.of(
-                "tripId", trip.getId(),
-                "from", trip.getSource(),
-                "to", trip.getDestination()
-        ));
-        response.put("busDetails", Map.of(
-                "busId", bus.getId(),
-                "busName", bus.getBusName()
-        ));
-
-        // FEMALE users: include nearby blocked seats and confirmation flag
-        if (isFemale) {
-            response.put("nearbySeatsBlocked", blockedSeats);
-            response.put("requiresConfirmation", true);
-            response.put("holdDurationMinutes", 10);
-        } else {
-            // MALE users: include countdown timer value
-            response.put("requiresConfirmation", false);
-            response.put("holdDurationMinutes", 5);
-        }
-
-        return response;
     }
+
+    /* ------------------ Trip & Bus Info ------------------ */
+    Trip trip = tripRepository.findById(tripId)
+            .orElseThrow(() -> new NoSuchElementException("Trip not found"));
+
+    Bus bus = trip.getBus();
+
+    /* ------------------ Response ------------------ */
+    Map<String, Object> response = new HashMap<>();
+    response.put("success", true);
+    response.put("seatDetails", Map.of(
+            "seatId", seat.getId(),
+            "seatNumber", seat.getSeatNumber(),
+            "status", seat.getStatus().name(),
+            "holdExpiry", seat.getHoldExpiry()
+    ));
+    response.put("tripDetails", Map.of(
+            "tripId", trip.getId(),
+            "from", trip.getSource(),
+            "to", trip.getDestination()
+    ));
+    response.put("busDetails", Map.of(
+            "busId", bus.getId(),
+            "busName", bus.getBusName()
+    ));
+
+    if (isFemale) {
+        response.put("nearbySeatsBlocked", blockedSeats);
+        response.put("requiresConfirmation", true);
+        response.put("holdDurationMinutes", 10);
+    } else {
+        response.put("requiresConfirmation", false);
+        response.put("holdDurationMinutes", 5);
+    }
+
+    return response;
+}
+
 
     /* ---------------- MULTIPLE SEAT HOLD ---------------- */
     /**
      * Holds multiple seats - ALL genders get 5 minutes hold, NO nearby gender blocking
      * This differs from single seat hold where FEMALE gets special treatment
      */
-    @Transactional
-    public Map<String, Object> holdMultipleSeats(
-            Long tripId,
-            List<String> seatNumbers,
-            Long userId,
-            String gender
-    ) {
-        if (tripId == null || seatNumbers == null || seatNumbers.isEmpty() || userId == null) {
-            return Map.of("success", false, "message", "Invalid input parameters");
-        }
+   @Transactional
+public Map<String, Object> holdMultipleSeats(
+        Long tripId,
+        List<String> seatNumbers,
+        Long userId,
+        String gender
+) {
 
-        LocalDateTime now = LocalDateTime.now();
-        int holdMinutes = 5; // Fixed 5 minutes for multiple seat hold (no gender difference)
+    if (tripId == null || seatNumbers == null || seatNumbers.isEmpty() || userId == null) {
+        return Map.of("success", false, "message", "Invalid input parameters");
+    }
 
-        // Lock all seats at once to prevent race conditions
-        List<TripSeat> seats = tripSeatRepository.findByTripIdAndSeatNumberInForUpdate(tripId, seatNumbers);
-        Map<String, TripSeat> seatMap = seats.stream()
-                .collect(Collectors.toMap(TripSeat::getSeatNumber, s -> s));
+    LocalDateTime now = LocalDateTime.now();
+    int holdMinutes = 5; // fixed for multi-seat hold
 
-        List<Map<String, Object>> heldSeatsList = new ArrayList<>();
-        List<TripSeat> seatsToSave = new ArrayList<>();
+    /* Lock seats */
+    List<TripSeat> seats =
+            tripSeatRepository.findByTripIdAndSeatNumberInForUpdate(tripId, seatNumbers);
 
-        // Hold each seat individually (no nearby blocking for multiple seats)
-        for (String seatNum : seatNumbers) {
-            TripSeat seat = seatMap.get(seatNum);
-            if (seat == null) {
-                heldSeatsList.add(Map.of(
-                        "seatNumber", seatNum,
-                        "success", false,
-                        "message", "Seat not found"
-                ));
-                continue;
-            }
+    Map<String, TripSeat> seatMap = seats.stream()
+            .collect(Collectors.toMap(TripSeat::getSeatNumber, s -> s));
 
-            // Check if seat is already booked
-            if (seat.getStatus() == SeatStatus.BOOKED) {
-                heldSeatsList.add(Map.of(
-                        "seatNumber", seatNum,
-                        "success", false,
-                        "message", "Seat already booked"
-                ));
-                continue;
-            }
+    List<Map<String, Object>> heldSeatsList = new ArrayList<>();
+    List<TripSeat> seatsToSave = new ArrayList<>();
 
-            // Check if seat is held by another user
-            if (seat.getStatus() == SeatStatus.HELD
-                    && seat.getHoldExpiry() != null
-                    && seat.getHoldExpiry().isAfter(now)
-                    && !Objects.equals(seat.getHoldUserId(), userId)) {
-                long remain = Duration.between(now, seat.getHoldExpiry()).toMinutes();
-                heldSeatsList.add(Map.of(
-                        "seatNumber", seatNum,
-                        "success", false,
-                        "message", "Seat already held. Remaining " + remain + " min"
-                ));
-                continue;
-            }
+    for (String seatNum : seatNumbers) {
+        TripSeat seat = seatMap.get(seatNum);
 
-            // Hold the seat (5 minutes, no gender blocking)
-            seat.markAsHeld(userId, holdMinutes);
-            seatsToSave.add(seat);
-
+        if (seat == null) {
             heldSeatsList.add(Map.of(
                     "seatNumber", seatNum,
-                    "status", seat.getStatus().name(),
-                    "holdExpiry", seat.getHoldExpiry(),
-                    "success", true
+                    "success", false,
+                    "message", "Seat not found"
             ));
+            continue;
         }
 
-        // Save all held seats
-        tripSeatRepository.saveAll(seatsToSave);
+        if (seat.getStatus() == SeatStatus.BOOKED) {
+            heldSeatsList.add(Map.of(
+                    "seatNumber", seatNum,
+                    "success", false,
+                    "message", "Seat already booked"
+            ));
+            continue;
+        }
 
-        Trip trip = tripRepository.findById(tripId).orElseThrow();
+        if (seat.getStatus() == SeatStatus.HELD
+                && seat.getHoldExpiry() != null
+                && seat.getHoldExpiry().isAfter(now)
+                && !Objects.equals(seat.getHoldUserId(), userId)) {
 
-        Map<String, Object> result = new HashMap<>();
-        result.put("success", true);
-        result.put("heldSeats", heldSeatsList);
-        result.put("holdDurationMinutes", holdMinutes);
-        result.put("tripDetails", Map.of(
-                "tripId", trip.getId(),
-                "from", trip.getSource(),
-                "to", trip.getDestination()
+            long remain = Duration.between(now, seat.getHoldExpiry()).toMinutes();
+            heldSeatsList.add(Map.of(
+                    "seatNumber", seatNum,
+                    "success", false,
+                    "message", "Seat already held. Remaining " + remain + " min"
+            ));
+            continue;
+        }
+
+        seat.markAsHeld(userId, holdMinutes);
+        seatsToSave.add(seat);
+
+        heldSeatsList.add(Map.of(
+                "seatNumber", seatNum,
+                "status", seat.getStatus().name(),
+                "holdExpiry", seat.getHoldExpiry(),
+                "success", true
         ));
-        return result;
     }
 
-    @Transactional
-    public Map<String, Object> holdMultipleSeats(
-            Long tripId,
-            List<String> seatNumbers,
-            Long userId
-    ) {
-        return holdMultipleSeats(tripId, seatNumbers, userId, null);
-    }
+    tripSeatRepository.saveAll(seatsToSave);
+
+    Trip trip = tripRepository.findById(tripId).orElseThrow();
+
+    Map<String, Object> result = new HashMap<>();
+    result.put("success", true);
+    result.put("heldSeats", heldSeatsList);
+    result.put("holdDurationMinutes", holdMinutes);
+    result.put("tripDetails", Map.of(
+            "tripId", trip.getId(),
+            "from", trip.getSource(),
+            "to", trip.getDestination()
+    ));
+
+    return result;
+}
+
+@Transactional
+public Map<String, Object> holdMultipleSeats(
+        Long tripId,
+        List<String> seatNumbers,
+        Long userId
+) {
+    return holdMultipleSeats(tripId, seatNumbers, userId, "N");
+}
+
 
     /* ---------------- GROUP SEAT HOLD ---------------- */
     /**
      * Holds an entire seat group - 5 minutes duration, no gender blocking
      */
-    @Transactional
-    public Map<String, Object> holdSeatGroup(
-            Long tripId,
-            String groupName,
-            Long userId,
-            int minutes
-    ) {
-        // Get available groups for this trip
-        // Note: We need to determine passengerCount from the group, so we'll fetch all groups
-        Map<String, Object> groupResponse = getGroupSeats(tripId, 1);
-        Map<String, List<String>> groups =
-                (Map<String, List<String>>) groupResponse.get("groups");
+   @Transactional
+public Map<String, Object> holdSeatGroup(
+        Long tripId,
+        String groupName,
+        Long userId,
+        int minutes
+) {
 
-        if (groups == null || !groups.containsKey(groupName)) {
-            return Map.of("success", false, "message", "Invalid group name");
-        }
+    Map<String, Object> groupResponse = getGroupSeats(tripId, 1);
+    Map<String, List<String>> groups =
+            (Map<String, List<String>>) groupResponse.get("groups");
 
-        List<String> seatsToHold = groups.get(groupName);
-
-        // Hold multiple seats (5 minutes, no gender blocking)
-        Map<String, Object> holdResult = holdMultipleSeats(tripId, seatsToHold, userId, "N");
-
-        // Build response with group details
-        Map<String, Object> response = new HashMap<>();
-        response.put("success", true);
-        response.put("groupName", groupName);
-        response.put("seatsHeld", holdResult.get("heldSeats"));
-        response.put("holdDurationMinutes", 5);
-        response.put("holdExpiry", seatsToHold.isEmpty() ? null : 
-                LocalDateTime.now().plusMinutes(5));
-        response.put("suggestedGroup", groupResponse.get("bestGroup"));
-        
-        return response;
+    if (groups == null || !groups.containsKey(groupName)) {
+        return Map.of("success", false, "message", "Invalid group name");
     }
+
+    List<String> seatsToHold = groups.get(groupName);
+
+    Map<String, Object> holdResult =
+            holdMultipleSeats(tripId, seatsToHold, userId, "N");
+
+    Map<String, Object> response = new HashMap<>();
+    response.put("success", true);
+    response.put("groupName", groupName);
+    response.put("seatsHeld", holdResult.get("heldSeats"));
+    response.put("holdDurationMinutes", 5);
+    response.put("holdExpiry",
+            seatsToHold.isEmpty() ? null : LocalDateTime.now().plusMinutes(5));
+    response.put("suggestedGroup", groupResponse.get("bestGroup"));
+
+    return response;
+}
+
 
     /* ---------------- SINGLE SEAT BOOK ---------------- */
     /**
      * Books a seat - can only book if SAME USER held it AND hold is NOT expired
      * Validation uses DATABASE fields, not in-memory maps
-     */
-    @Transactional
-    public Map<String, Object> bookSeat(Long tripId, String seatNumber, Long userId, String gender) {
-        // Validate inputs
-        if (tripId == null || seatNumber == null || seatNumber.isBlank() || userId == null) {
-            return Map.of("success", false, "message", "Invalid input parameters");
+     */@Transactional
+public Map<String, Object> bookSeat(
+        Long tripId,
+        String seatNumber,
+        Long userId,
+        String gender
+) {
+
+    /* ------------------ Validation ------------------ */
+    if (tripId == null || seatNumber == null || seatNumber.isBlank() || userId == null) {
+        return Map.of("success", false, "message", "Invalid input parameters");
+    }
+
+    if (gender == null || gender.isBlank()) {
+        gender = "N";
+    }
+
+    LocalDateTime now = LocalDateTime.now();
+
+    /* ------------------ Lock seat ------------------ */
+    TripSeat seat = tripSeatRepository
+            .findByTripIdAndSeatNumberForUpdate(tripId, seatNumber)
+            .orElseThrow(() -> new NoSuchElementException("Seat not found"));
+
+    /* 🚫 Already booked */
+    if (seat.getStatus() == SeatStatus.BOOKED) {
+        return Map.of("success", false, "message", "Seat already booked");
+    }
+
+    /* 🔐 Gender restriction re-check (CRITICAL) */
+    genderValidator.validate(seat, gender);
+
+    /* ❌ Must be held */
+    if (seat.getStatus() != SeatStatus.HELD) {
+        return Map.of("success", false, "message", "You must hold the seat before booking");
+    }
+
+    /* ❌ Hold owner mismatch */
+    if (!Objects.equals(seat.getHoldUserId(), userId)) {
+        return Map.of("success", false, "message", "Seat held by another user");
+    }
+
+    /* ❌ Hold expired */
+    if (seat.getHoldExpiry() == null || seat.getHoldExpiry().isBefore(now)) {
+        seat.markAsAvailable();
+        tripSeatRepository.save(seat);
+        return Map.of("success", false, "message", "Hold expired. Please hold again");
+    }
+
+    /* ------------------ Fetch entities ------------------ */
+    User user = userRepository.findById(userId)
+            .orElseThrow(() -> new NoSuchElementException("User not found"));
+
+    Trip trip = tripRepository.findById(tripId)
+            .orElseThrow(() -> new NoSuchElementException("Trip not found"));
+
+    /* ------------------ Create booking ------------------ */
+    String bookingCode = RandomStringUtils.randomAlphanumeric(8).toUpperCase();
+
+    Bookings booking = new Bookings();
+    booking.setTrip(trip);
+    booking.setTripSeat(seat);
+    booking.setUser(user);
+    booking.setSeatNumber(seatNumber);
+    booking.setBookingCode(bookingCode);
+    booking.setStatus("BOOKED");
+    booking.setBookingTime(now);
+    booking.setPassengerGender(gender);
+
+    /* Snapshot */
+    booking.setHoldUserIdSnapshot(seat.getHoldUserId());
+    booking.setGenderHoldSnapshot(seat.getGenderHold());
+    booking.setFromLocation(trip.getSource());
+    booking.setToLocation(trip.getDestination());
+    booking.setTravelDate(trip.getTravelDate());
+
+    if (trip.getDepartureTime() != null && trip.getTravelDate() != null)
+        booking.setDepartureTime(trip.getDepartureTime().atDate(trip.getTravelDate()));
+
+    if (trip.getArrivalTime() != null && trip.getTravelDate() != null)
+        booking.setArrivalTime(trip.getArrivalTime().atDate(trip.getTravelDate()));
+
+    double price = pricingService.calculateDynamicPrice(tripId, seat, now);
+    booking.setPrice(price);
+
+    bookingRepository.save(booking);
+
+    /* ------------------ Mark seat BOOKED ------------------ */
+    seat.markAsBooked(gender, userId, trip.getTravelDate());
+    tripSeatRepository.save(seat);
+
+    /* ------------------ Update trip counts ------------------ */
+    trip.decrementRemainingSeats(1);
+    trip.setAvailableSeats(Math.max(0, trip.getAvailableSeats() - 1));
+    tripRepository.save(trip);
+
+    /* ------------------ Response ------------------ */
+    return Map.of(
+            "success", true,
+            "seatNumber", seat.getSeatNumber(),
+            "status", seat.getStatus().name(),
+            "bookingCode", bookingCode,
+            "bookingDate", now.toLocalDate(),
+            "bookingTime", now.toLocalTime(),
+            "price", price
+    );
+}
+
+
+
+    /* ---------------- MULTIPLE SEAT BOOK ---------------- */
+@Transactional
+public Map<String, Object> bookMultipleSeats(
+        Long tripId,
+        List<String> seatNumbers,
+        Long userId
+) {
+
+    if (tripId == null || seatNumbers == null || seatNumbers.isEmpty() || userId == null) {
+        return Map.of("success", false, "message", "Invalid input parameters");
+    }
+
+    LocalDateTime now = LocalDateTime.now();
+    String bookingCode = RandomStringUtils.randomAlphanumeric(8).toUpperCase();
+
+    User user = userRepository.findById(userId)
+            .orElseThrow(() -> new NoSuchElementException("User not found"));
+
+    Trip trip = tripRepository.findById(tripId)
+            .orElseThrow(() -> new NoSuchElementException("Trip not found"));
+
+    Bus bus = trip.getBus();
+
+    List<TripSeat> seats =
+            tripSeatRepository.findByTripIdAndSeatNumberInForUpdate(tripId, seatNumbers);
+
+    Map<String, TripSeat> seatMap = seats.stream()
+            .collect(Collectors.toMap(TripSeat::getSeatNumber, s -> s));
+
+    List<Bookings> bookingsToSave = new ArrayList<>();
+    List<TripSeat> seatsToSave = new ArrayList<>();
+    List<Map<String, Object>> bookedSeats = new ArrayList<>();
+
+    for (String seatNum : seatNumbers) {
+
+        TripSeat seat = seatMap.get(seatNum);
+
+        if (seat == null) {
+            bookedSeats.add(Map.of("seatNumber", seatNum, "success", false, "message", "Seat not found"));
+            continue;
         }
-        if (gender == null || gender.isBlank()) {
-            gender = "N"; // Default to "N" if not provided
-        }
 
-        LocalDateTime now = LocalDateTime.now();
-
-        // Use pessimistic locking to prevent double booking
-        TripSeat seat = tripSeatRepository
-                .findByTripIdAndSeatNumberForUpdate(tripId, seatNumber)
-                .orElseThrow(() -> new NoSuchElementException("Seat not found for tripId: " + tripId + ", seatNumber: " + seatNumber));
-
-        // 🚫 Already booked
         if (seat.getStatus() == SeatStatus.BOOKED) {
-            return Map.of("success", false, "message", "Seat already booked");
+            bookedSeats.add(Map.of("seatNumber", seatNum, "success", false, "message", "Seat already booked"));
+            continue;
         }
 
-        // ✅ CRITICAL: Validate hold ownership using DATABASE fields (not in-memory maps)
-        // Rule: Seat must be HELD by the SAME user and hold must NOT be expired
         if (seat.getStatus() != SeatStatus.HELD) {
-            return Map.of("success", false, "message", "You must hold the seat before booking");
+            bookedSeats.add(Map.of("seatNumber", seatNum, "success", false, "message", "You must hold the seat before booking"));
+            continue;
         }
 
-        // Check if hold belongs to this user
         if (!Objects.equals(seat.getHoldUserId(), userId)) {
-            return Map.of("success", false, "message", "You must hold the seat before booking. Seat is held by another user");
+            bookedSeats.add(Map.of("seatNumber", seatNum, "success", false, "message", "Seat held by another user"));
+            continue;
         }
 
-        // Check if hold has expired (using database field)
         if (seat.getHoldExpiry() == null || seat.getHoldExpiry().isBefore(now)) {
-            // Cleanup expired hold
             seat.markAsAvailable();
             tripSeatRepository.save(seat);
-            return Map.of("success", false, "message", "Hold expired. Please hold the seat again");
+            bookedSeats.add(Map.of("seatNumber", seatNum, "success", false, "message", "Hold expired"));
+            continue;
         }
 
-        User user = userRepository.findById(userId).orElseThrow(() -> new NoSuchElementException("User not found"));
-        Trip trip = tripRepository.findById(tripId).orElseThrow(() -> new NoSuchElementException("Trip not found"));
-        Bus bus = trip.getBus();
-
-        String bookingCode = RandomStringUtils.randomAlphanumeric(8).toUpperCase();
-
-        // Create booking record
+        /* Booking */
         Bookings booking = new Bookings();
         booking.setTrip(trip);
-        booking.setTripSeat(seat);      // link the TripSeat entity
+        booking.setTripSeat(seat);
         booking.setUser(user);
-        booking.setSeatNumber(seatNumber);
+        booking.setSeatNumber(seatNum);
         booking.setBookingCode(bookingCode);
         booking.setStatus("BOOKED");
         booking.setBookingTime(now);
-        booking.setUser(user);           // link the User entity
-        booking.setPassengerGender(gender);
+        booking.setPassengerGender(seat.getPassengerGender());
         booking.setTravelDate(trip.getTravelDate());
         booking.setHoldUserIdSnapshot(seat.getHoldUserId());
         booking.setGenderHoldSnapshot(seat.getGenderHold());
         booking.setFromLocation(trip.getSource());
         booking.setToLocation(trip.getDestination());
+
         if (trip.getTravelDate() != null && trip.getDepartureTime() != null)
             booking.setDepartureTime(trip.getDepartureTime().atDate(trip.getTravelDate()));
+
         if (trip.getTravelDate() != null && trip.getArrivalTime() != null)
             booking.setArrivalTime(trip.getArrivalTime().atDate(trip.getTravelDate()));
+
         booking.setPrice(pricingService.calculateDynamicPrice(tripId, seat, now));
-        bookingRepository.save(booking);
 
-        // Mark seat booked
-        seat.markAsBooked(gender, userId, trip.getTravelDate());
-        tripSeatRepository
-                .save(seat);
+        bookingsToSave.add(booking);
 
-        // Update trip counts
-        trip.setAvailableSeats(Math.max(0, trip.getAvailableSeats() - 1));
-        trip.decrementRemainingSeats(1);
-        tripRepository.save(trip);
+        String seatGender =
+                seat.getPassengerGender() != null && !seat.getPassengerGender().isBlank()
+                        ? seat.getPassengerGender()
+                        : "N";
 
-        // Note: markAsBooked() already clears hold fields via clearHold()
-        // No need to call cleanupHold() separately
+        seat.markAsBooked(seatGender, userId, trip.getTravelDate());
+        seatsToSave.add(seat);
 
-        // Return response
-        return Map.of(
-                "seatNumber", seat.getSeatNumber(),
-                "status", seat.getStatus().name(),
+        bookedSeats.add(Map.of(
+                "seatNumber", seatNum,
+                "status", "BOOKED",
                 "bookingCode", bookingCode,
-                "bookingDate", now.toLocalDate(),
-                "bookingTime", now.toLocalTime(),
+                "price", booking.getPrice(),
                 "success", true
-        );
+        ));
     }
 
-    /* ---------------- MULTIPLE SEAT BOOK ---------------- */
-    @Transactional
-    public Map<String, Object> bookMultipleSeats(Long tripId, List<String> seatNumbers, Long userId) {
-        // Validate inputs
-        if (tripId == null || seatNumbers == null || seatNumbers.isEmpty() || userId == null) {
-            return Map.of("success", false, "message", "Invalid input parameters");
-        }
+    bookingRepository.saveAll(bookingsToSave);
+    tripSeatRepository.saveAll(seatsToSave);
 
-        LocalDateTime now = LocalDateTime.now();
-        String bookingCode = RandomStringUtils.randomAlphanumeric(8).toUpperCase();
+    int successCount = seatsToSave.size();
+    trip.decrementRemainingSeats(successCount);
+    trip.setAvailableSeats(Math.max(0, trip.getAvailableSeats() - successCount));
+    tripRepository.save(trip);
 
-        User user = userRepository.findById(userId).orElseThrow(() -> new NoSuchElementException("User not found"));
-        Trip trip = tripRepository.findById(tripId).orElseThrow(() -> new NoSuchElementException("Trip not found"));
-        Bus bus = trip.getBus();
+    Map<String, Object> response = new HashMap<>();
+    response.put("success", true);
+    response.put("bookingCode", bookingCode);
+    response.put("bookedSeats", bookedSeats);
+    response.put("tripDetails", Map.of(
+            "tripId", trip.getId(),
+            "from", trip.getSource(),
+            "to", trip.getDestination(),
+            "remainingSeats", trip.getRemainingSeats()
+    ));
+    response.put("busDetails", Map.of(
+            "busId", bus.getId(),
+            "busName", bus.getBusName(),
+            "busType", bus.getBusType()
+    ));
 
-        List<TripSeat> seats = tripSeatRepository
-                .findByTripIdAndSeatNumberInForUpdate(tripId, seatNumbers);
-        Map<String, TripSeat> seatMap = seats.stream().collect(Collectors.toMap(TripSeat::getSeatNumber, s -> s));
-
-        List<Bookings> bookingsToSave = new ArrayList<>();
-        List<TripSeat> seatsToSave = new ArrayList<>();
-        List<Map<String, Object>> bookedSeats = new ArrayList<>();
-
-        for (String seatNum : seatNumbers) {
-            TripSeat seat = seatMap.get(seatNum);
-            if (seat == null) {
-                bookedSeats.add(Map.of("seatNumber", seatNum, "success", false, "message", "Seat not found"));
-                continue;
-            }
-
-            // 🚫 Already booked
-            if (seat.getStatus() == SeatStatus.BOOKED) {
-                bookedSeats.add(Map.of("seatNumber", seatNum, "success", false, "message", "Seat already booked"));
-                continue;
-            }
-
-            // ✅ CRITICAL: Validate hold ownership using DATABASE fields
-            if (seat.getStatus() != SeatStatus.HELD) {
-                bookedSeats.add(Map.of("seatNumber", seatNum, "success", false, "message", "You must hold the seat before booking"));
-                continue;
-            }
-
-            // Check if hold belongs to this user
-            if (!Objects.equals(seat.getHoldUserId(), userId)) {
-                bookedSeats.add(Map.of("seatNumber", seatNum, "success", false, "message", "You must hold the seat before booking. Seat is held by another user"));
-                continue;
-            }
-
-            // Check if hold has expired (using database field)
-            if (seat.getHoldExpiry() == null || seat.getHoldExpiry().isBefore(now)) {
-                // Cleanup expired hold
-                seat.markAsAvailable();
-                tripSeatRepository.save(seat);
-                bookedSeats.add(Map.of("seatNumber", seatNum, "success", false, "message", "Hold expired. Please hold the seat again"));
-                continue;
-            }
-
-            // Create booking
-            Bookings booking = new Bookings();
-            booking.setTrip(trip);
-            booking.setTripSeat(seat);      // link the TripSeat entity
-            booking.setUser(user);
-            booking.setSeatNumber(seatNum);
-            booking.setBookingCode(bookingCode);
-            booking.setStatus("BOOKED");
-            booking.setBookingTime(now);
-            booking.setUser(user);           // link the User entity
-            booking.setPassengerGender(seat.getPassengerGender());
-            booking.setTravelDate(trip.getTravelDate());
-            booking.setHoldUserIdSnapshot(seat.getHoldUserId());
-            booking.setGenderHoldSnapshot(seat.getGenderHold());
-            booking.setFromLocation(trip.getSource());
-            booking.setToLocation(trip.getDestination());
-            if (trip.getTravelDate() != null && trip.getDepartureTime() != null)
-                booking.setDepartureTime(trip.getDepartureTime().atDate(trip.getTravelDate()));
-            if (trip.getTravelDate() != null && trip.getArrivalTime() != null)
-                booking.setArrivalTime(trip.getArrivalTime().atDate(trip.getTravelDate()));
-            booking.setPrice(pricingService.calculateDynamicPrice(tripId, seat, now));
-
-            bookingsToSave.add(booking);
-
-            // Mark seat as booked (markAsBooked() already clears hold fields)
-            // Use passengerGender from seat, or default to "N" if not set
-            String seatGender = seat.getPassengerGender() != null && !seat.getPassengerGender().isBlank() 
-                    ? seat.getPassengerGender() 
-                    : "N";
-            seat.markAsBooked(seatGender, userId, trip.getTravelDate());
-            seatsToSave.add(seat);
-
-            bookedSeats.add(Map.of(
-                    "seatNumber", seatNum,
-                    "status", "BOOKED",
-                    "dynamicPrice", booking.getPrice(),
-                    "bookingCode", bookingCode,
-                    "bookingDate", now.toLocalDate(),
-                    "bookingTime", now.toLocalTime(),
-                    "success", true
-            ));
-        }
-
-        bookingRepository.saveAll(bookingsToSave);
-        tripSeatRepository
-                .saveAll(seatsToSave);
-
-        // Update trip counts
-        int successfulBookings = seatsToSave.size();
-        trip.decrementRemainingSeats(successfulBookings);
-        trip.setAvailableSeats(Math.max(0, trip.getAvailableSeats() - successfulBookings));
-        tripRepository.save(trip);
-
-        Map<String, Object> response = new HashMap<>();
-        response.put("bookedSeats", bookedSeats);
-        response.put("tripDetails", Map.of(
-                "tripId", trip.getId(),
-                "from", trip.getSource(),
-                "to", trip.getDestination(),
-                "departureTime", trip.getDepartureTime(),
-                "arrivalTime", trip.getArrivalTime(),
-                "availableSeats", trip.getAvailableSeats(),
-                "remainingSeats", trip.getRemainingSeats()
-        ));
-        response.put("busDetails", Map.of(
-                "busId", bus.getId(),
-                "busName", bus.getBusName(),
-                "busType", bus.getBusType(),
-                "totalSeats", bus.getTotalSeats()
-        ));
-        response.put("bookingCode", bookingCode);
-        response.put("success", true);
-
-        return response;
-    }
+    return response;
+}
 
     /* ---------------- GROUP BOOK ---------------- */
     /**
@@ -628,28 +670,35 @@ public class SeatService {
      * User must have previously held all seats in the group
      */
     @Transactional
-    public Map<String, Object> bookSeatGroup(Long tripId, String groupName, Long userId) {
-        // Get seat groups for the trip
-        Map<String, Object> groupResponse = getGroupSeats(tripId, 1);
-        Map<String, List<String>> groups = (Map<String, List<String>>) groupResponse.get("groups");
+public Map<String, Object> bookSeatGroup(
+        Long tripId,
+        String groupName,
+        Long userId
+) {
 
-        if (groups == null || !groups.containsKey(groupName)) {
-            return Map.of("success", false, "message", "Invalid group name");
-        }
+    Map<String, Object> groupResponse = getGroupSeats(tripId, 1);
+    Map<String, List<String>> groups =
+            (Map<String, List<String>>) groupResponse.get("groups");
 
-        List<String> seatsToBook = groups.get(groupName);
-
-        // Use bookMultipleSeats to book the group (validates holds from database)
-        Map<String, Object> response = bookMultipleSeats(tripId, seatsToBook, userId);
-
-        // Ensure remainingSeats in response is updated
-        Trip trip = tripRepository.findById(tripId).orElseThrow();
-        if (response.containsKey("tripDetails") && response.get("tripDetails") instanceof Map) {
-            ((Map<String, Object>) response.get("tripDetails")).put("remainingSeats", trip.getRemainingSeats());
-        }
-
-        return response;
+    if (groups == null || !groups.containsKey(groupName)) {
+        return Map.of("success", false, "message", "Invalid group name");
     }
+
+    List<String> seatsToBook = groups.get(groupName);
+
+    Map<String, Object> response =
+            bookMultipleSeats(tripId, seatsToBook, userId);
+
+    Trip trip = tripRepository.findById(tripId).orElseThrow();
+
+    if (response.containsKey("tripDetails")) {
+        ((Map<String, Object>) response.get("tripDetails"))
+                .put("remainingSeats", trip.getRemainingSeats());
+    }
+
+    return response;
+}
+
     /* ---------------- CANCEL ---------------- */
     /**
      * Cancels booking(s) by booking code
@@ -745,32 +794,80 @@ public Map<String, Object> cancelSeatsByBookingCode(
     /**
      * Admin function to release a seat manually
      */
-    @Transactional
-    public Map<String, Object> releaseSeat(Long seatId) {
-        if (seatId == null) {
-            return Map.of("success", false, "message", "Invalid seatId");
-        }
-        TripSeat seat = tripSeatRepository
-                .findById(seatId)
-                .orElseThrow(() -> new NoSuchElementException("Seat not found with id: " + seatId));
+    // @Transactional
+    // public Map<String, Object> releaseSeat(Long seatId) {
+    //     if (seatId == null) {
+    //         return Map.of("success", false, "message", "Invalid seatId");
+    //     }
+    //     TripSeat seat = tripSeatRepository
+    //             .findById(seatId)
+    //             .orElseThrow(() -> new NoSuchElementException("Seat not found with id: " + seatId));
         
-        // Only update trip counts if seat was actually booked (not just held)
-        boolean wasBooked = seat.getStatus() == SeatStatus.BOOKED;
+    //     // Only update trip counts if seat was actually booked (not just held)
+    //     boolean wasBooked = seat.getStatus() == SeatStatus.BOOKED;
         
-        seat.markAsAvailable();
-        tripSeatRepository.save(seat);
+    //     seat.markAsAvailable();
+    //     tripSeatRepository.save(seat);
 
-        // Update trip counts only if seat was booked
-        if (wasBooked) {
-            Trip trip = seat.getTrip();
-            trip.setAvailableSeats(trip.getAvailableSeats() + 1);
-            tripRepository.save(trip);
-        }
+    //     // Update trip counts only if seat was booked
+    //     if (wasBooked) {
+    //         Trip trip = seat.getTrip();
+    //         trip.setAvailableSeats(trip.getAvailableSeats() + 1);
+    //         tripRepository.save(trip);
+    //     }
 
-        // Note: markAsAvailable() already clears hold fields
+    //     // Note: markAsAvailable() already clears hold fields
 
-        return Map.of("seatNumber", seat.getSeatNumber(), "status", "AVAILABLE");
+    //     return Map.of("seatNumber", seat.getSeatNumber(), "status", "AVAILABLE");
+    // }
+
+
+@Transactional
+public Map<String, Object> releaseSeat(Long seatId) {
+
+    if (seatId == null) {
+        return Map.of("success", false, "message", "Invalid seatId");
     }
+
+    TripSeat seat = tripSeatRepository
+            .findById(seatId)
+            .orElseThrow(() ->
+                    new NoSuchElementException("Seat not found with id: " + seatId)
+            );
+
+    // -------- SAFETY CHECK --------
+    if (seat.getStatus() == SeatStatus.AVAILABLE) {
+        return Map.of(
+                "success", false,
+                "message", "Seat is already available"
+        );
+    }
+
+    boolean wasBooked = seat.getStatus() == SeatStatus.BOOKED;
+
+    // -------- RESET SEAT (UNCHANGED) --------
+    seat.markAsAvailable();
+    tripSeatRepository.save(seat);
+
+    // -------- UPDATE TRIP COUNTS (FIXED) --------
+    if (wasBooked && seat.getTrip() != null) {
+        Trip trip = seat.getTrip();
+
+        trip.setAvailableSeats(trip.getAvailableSeats() + 1);
+        trip.setRemainingSeats(trip.getRemainingSeats() + 1);
+
+        tripRepository.save(trip);
+    }
+
+    return Map.of(
+            "success", true,
+            "seatNumber", seat.getSeatNumber(),
+            "status", "AVAILABLE"
+    );
+}
+
+
+
 
     /* ---------------- CHECK AVAILABILITY ---------------- */
     public boolean isSeatAvailable(Long tripId, String seatNumber) {
@@ -1034,41 +1131,110 @@ public Map<String, Object> cancelSeatsByBookingCode(
     /**
      * Save seat snapshot to booking when a seat is converted from HOLD to BOOKED
      */
-    private void saveBookingSnapshot(TripSeat seat, Trip trip, Long userId, String passengerGender) {
-        Bookings booking = new Bookings();
-        booking.setTrip(trip);
-        booking.getTripSeat().getTrip().getBus();
+    // private void saveBookingSnapshot(TripSeat seat, Trip trip, Long userId, String passengerGender) {
+    //     Bookings booking = new Bookings();
+    //     booking.setTrip(trip);
+    //     booking.getTripSeat().getTrip().getBus();
 
-        // set the User entity
-        User user = userRepository.findById(userId).orElseThrow(() -> new NoSuchElementException("User not found"));
-        booking.setUser(user);
+    //     // set the User entity
+    //     User user = userRepository.findById(userId).orElseThrow(() -> new NoSuchElementException("User not found"));
+    //     booking.setUser(user);
 
-        booking.setSeatNumber(seat.getSeatNumber());
-        booking.setBookingCode(RandomStringUtils.randomAlphanumeric(8).toUpperCase());
-        booking.setStatus("BOOKED");
+    //     booking.setSeatNumber(seat.getSeatNumber());
+    //     booking.setBookingCode(RandomStringUtils.randomAlphanumeric(8).toUpperCase());
+    //     booking.setStatus("BOOKED");
 
-        // Snapshot data
-        booking.setUser(user);
-        booking.setPassengerGender(passengerGender);
-        booking.setTravelDate(trip.getTravelDate());
-        booking.setHoldUserIdSnapshot(seat.getHoldUserId());
-        booking.setGenderHoldSnapshot(seat.getGenderHold());
-        booking.setFromLocation(trip.getSource());
-        booking.setToLocation(trip.getDestination());
-        // departure/arrival as LocalDateTime (trip.getTravelDate + LocalTime)
-        if (trip.getTravelDate() != null && trip.getDepartureTime() != null) {
-            booking.setDepartureTime(trip.getDepartureTime().atDate(trip.getTravelDate()));
-        }
-        if (trip.getTravelDate() != null && trip.getArrivalTime() != null) {
-            booking.setArrivalTime(trip.getArrivalTime().atDate(trip.getTravelDate()));
-        }
+    //     // Snapshot data
+    //     booking.setUser(user);
+    //     booking.setPassengerGender(passengerGender);
+    //     booking.setTravelDate(trip.getTravelDate());
+    //     booking.setHoldUserIdSnapshot(seat.getHoldUserId());
+    //     booking.setGenderHoldSnapshot(seat.getGenderHold());
+    //     booking.setFromLocation(trip.getSource());
+    //     booking.setToLocation(trip.getDestination());
+    //     // departure/arrival as LocalDateTime (trip.getTravelDate + LocalTime)
+    //     if (trip.getTravelDate() != null && trip.getDepartureTime() != null) {
+    //         booking.setDepartureTime(trip.getDepartureTime().atDate(trip.getTravelDate()));
+    //     }
+    //     if (trip.getTravelDate() != null && trip.getArrivalTime() != null) {
+    //         booking.setArrivalTime(trip.getArrivalTime().atDate(trip.getTravelDate()));
+    //     }
 
-        // Use pricingService instead of direct calculateDynamicPrice call
-        double price = pricingService.calculateDynamicPrice(trip.getId(), seat, LocalDateTime.now());
-        booking.setPrice(price);
+    //     // Use pricingService instead of direct calculateDynamicPrice call
+    //     double price = pricingService.calculateDynamicPrice(trip.getId(), seat, LocalDateTime.now());
+    //     booking.setPrice(price);
 
-        bookingRepository.save(booking);
+    //     bookingRepository.save(booking);
+    // }
+
+
+
+    private void saveBookingSnapshot(
+        TripSeat seat,
+        Trip trip,
+        Long userId,
+        String passengerGender
+) {
+
+    // -------- VALIDATION (SAFE ADDITION) --------
+    if (seat == null || trip == null || userId == null) {
+        throw new IllegalArgumentException("Invalid booking snapshot data");
     }
+
+    Bookings booking = new Bookings();
+
+    // -------- CORE RELATIONS (MISSING BEFORE) --------
+    booking.setTrip(trip);
+    booking.setTripSeat(seat);
+
+    User user = userRepository.findById(userId)
+            .orElseThrow(() -> new NoSuchElementException("User not found"));
+    booking.setUser(user);
+
+    // -------- BOOKING IDENTITY --------
+    booking.setSeatNumber(seat.getSeatNumber());
+    booking.setBookingCode(RandomStringUtils.randomAlphanumeric(8).toUpperCase());
+    booking.setStatus("BOOKED");
+    booking.setBookingTime(LocalDateTime.now()); // ✅ FIX
+
+    // -------- SNAPSHOT DATA (UNCHANGED LOGIC) --------
+    booking.setPassengerGender(
+            passengerGender != null && !passengerGender.isBlank()
+                    ? passengerGender
+                    : "N"
+    );
+
+    booking.setTravelDate(trip.getTravelDate());
+    booking.setHoldUserIdSnapshot(seat.getHoldUserId());
+    booking.setGenderHoldSnapshot(seat.getGenderHold());
+
+    booking.setFromLocation(trip.getSource());
+    booking.setToLocation(trip.getDestination());
+
+    // -------- DEPARTURE / ARRIVAL SNAPSHOT --------
+    if (trip.getTravelDate() != null && trip.getDepartureTime() != null) {
+        booking.setDepartureTime(
+                trip.getDepartureTime().atDate(trip.getTravelDate())
+        );
+    }
+
+    if (trip.getTravelDate() != null && trip.getArrivalTime() != null) {
+        booking.setArrivalTime(
+                trip.getArrivalTime().atDate(trip.getTravelDate())
+        );
+    }
+
+    // -------- PRICING (UNCHANGED) --------
+    double price = pricingService.calculateDynamicPrice(
+            trip.getId(),
+            seat,
+            LocalDateTime.now()
+    );
+    booking.setPrice(price);
+
+    bookingRepository.save(booking);
+}
+
 
     /**
      * Scheduled cleanup for expired gender-based holds
@@ -1092,6 +1258,7 @@ public Map<String, Object> cancelSeatsByBookingCode(
         // The releaseExpiredHolds query above updates the database directly
     }
 
+    
 
 
 }

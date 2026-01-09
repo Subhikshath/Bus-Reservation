@@ -2,6 +2,7 @@ package mini.projectt.BusReservation.model.trip;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import jakarta.persistence.*;
+import mini.projectt.BusReservation.enums.GenderRestriction;
 import mini.projectt.BusReservation.enums.SeatStatus;
 import mini.projectt.BusReservation.model.bus.Bus;
 import mini.projectt.BusReservation.model.bus.BusSeat;
@@ -10,7 +11,10 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 
 @Entity
-@Table(name = "trip_seats")
+@Table(name = "trip_seats",
+       uniqueConstraints = {
+           @UniqueConstraint(columnNames = {"trip_instance_id", "seat_number"})
+       })
 @JsonIgnoreProperties({"hibernateLazyInitializer", "handler"})
 public class TripSeat {
 
@@ -27,6 +31,11 @@ public class TripSeat {
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "trip_id", nullable = false)
     private Trip trip;
+
+    @ManyToOne(fetch = FetchType.LAZY, optional = false)
+@JoinColumn(name = "trip_instance_id", nullable = false)
+private TripInstance tripInstance;
+
 
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "bus_seat_id", nullable = false)
@@ -73,6 +82,14 @@ public class TripSeat {
     private LocalDate cancelDate;
     private LocalDateTime cancelTime;
 
+
+
+     @Enumerated(EnumType.STRING)
+    private GenderRestriction genderRestriction = GenderRestriction.NONE;
+
+    // ⏱️ NEW (auto unlock time)
+    private LocalDateTime restrictionUnlockAt;
+
     /* ================= LIFECYCLE CALLBACKS ================= */
 
     @PrePersist
@@ -82,6 +99,9 @@ public class TripSeat {
             this.status = SeatStatus.AVAILABLE;
         }
     }
+
+
+
 
     /* ================= BUSINESS METHODS ================= */
 
@@ -196,4 +216,39 @@ public class TripSeat {
     public void setBookingTime(LocalDateTime bookingTime) { this.bookingTime = bookingTime; }
     public void setCancelDate(LocalDate cancelDate) { this.cancelDate = cancelDate; }
     public void setCancelTime(LocalDateTime cancelTime) { this.cancelTime = cancelTime; }
+
+
+    public GenderRestriction getGenderRestriction() {
+    return genderRestriction;
+}
+
+public void setGenderRestriction(GenderRestriction genderRestriction) {
+    this.genderRestriction = genderRestriction;
+}
+
+public LocalDateTime getRestrictionUnlockAt() {
+    return restrictionUnlockAt;
+}
+
+public void setRestrictionUnlockAt(LocalDateTime restrictionUnlockAt) {
+    this.restrictionUnlockAt = restrictionUnlockAt;
+}
+
+
+/* ================= TRIP INSTANCE ================= */
+
+public TripInstance getTripInstance() {
+    return tripInstance;
+}
+
+public void setTripInstance(TripInstance tripInstance) {
+    this.tripInstance = tripInstance;
+
+    /* ================= TRIP INSTANCE ================= */
+
+
+
+}
+
+
 }

@@ -1,4 +1,4 @@
-package mini.projectt.BusReservation.controller;
+package mini.projectt.BusReservation.controller.userController;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;

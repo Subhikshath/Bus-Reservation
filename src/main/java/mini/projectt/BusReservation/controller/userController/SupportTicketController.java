@@ -1,4 +1,4 @@
-package mini.projectt.BusReservation.controller;
+package mini.projectt.BusReservation.controller.userController;
 
 import java.util.List;
 

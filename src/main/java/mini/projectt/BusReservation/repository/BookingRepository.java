@@ -3,6 +3,8 @@ package mini.projectt.BusReservation.repository;
 import mini.projectt.BusReservation.dto.ownerDTO.CancelReasonStatsDTO;
 import mini.projectt.BusReservation.dto.ownerDTO.OwnerRouteAnalyticsDTO;
 import mini.projectt.BusReservation.dto.ownerDTO.OwnerUserBookingDTO;
+import mini.projectt.BusReservation.dto.userDTO.UserRouteAnalyticsDTO;
+import mini.projectt.BusReservation.dto.userDTO.UserTripDTO;
 import mini.projectt.BusReservation.model.auth.User;
 import mini.projectt.BusReservation.model.booking.Bookings;
 import mini.projectt.BusReservation.model.trip.Trip;
@@ -15,6 +17,7 @@ import org.springframework.stereotype.Repository;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 @Repository
@@ -321,6 +324,150 @@ List<Bookings> findCancelledByTripAndOwner(
     GROUP BY b.cancelReason
 """)
 List<CancelReasonStatsDTO> cancelReasonStats(@Param("ownerId") Long ownerId);
+
+
+  /* ================= WEEKLY ANALYTICS ================= */
+    @Query("""
+        SELECT new map(
+            COUNT(b.id) as trips,
+            COUNT(b.seatNumber) as tickets,
+            SUM(b.price) as totalSpent
+        )
+        FROM Bookings b
+        WHERE b.user.id = :userId
+          AND b.bookingDate >= :startDate
+    """)
+    Map<String, Object> weeklyAnalytics(
+            @Param("userId") Long userId,
+            @Param("startDate") LocalDate startDate
+    );
+
+    /* ================= MONTHLY ANALYTICS ================= */
+    @Query("""
+        SELECT new map(
+            COUNT(b.id) as trips,
+            COUNT(b.seatNumber) as tickets,
+            SUM(b.price) as totalSpent
+        )
+        FROM Bookings b
+        WHERE b.user.id = :userId
+          AND MONTH(b.bookingDate) = MONTH(CURRENT_DATE)
+          AND YEAR(b.bookingDate) = YEAR(CURRENT_DATE)
+    """)
+    Map<String, Object> monthlyAnalytics(@Param("userId") Long userId);
+
+    /* ================= YEARLY ANALYTICS ================= */
+    @Query("""
+        SELECT new map(
+            COUNT(b.id) as trips,
+            COUNT(b.seatNumber) as tickets,
+            SUM(b.price) as totalSpent
+        )
+        FROM Bookings b
+        WHERE b.user.id = :userId
+          AND YEAR(b.bookingDate) = YEAR(CURRENT_DATE)
+    """)
+    Map<String, Object> yearlyAnalytics(@Param("userId") Long userId);
+
+
+
+
+
+
+@Query("SELECT COUNT(DISTINCT b.trip.id) FROM Bookings b WHERE b.user.id = :userId")
+long countTripsByUser(Long userId);
+
+@Query("SELECT COUNT(b.id) FROM Bookings b WHERE b.user.id = :userId")
+long countTicketsByUser(Long userId);
+
+@Query("SELECT COALESCE(SUM(b.price), 0) FROM Bookings b WHERE b.user.id = :userId")
+double sumAmountByUser(Long userId);
+
+@Query("""
+    SELECT COUNT(b.id)
+    FROM Bookings b
+    WHERE b.user.id = :userId
+      AND b.status = 'CANCELLED'
+""")
+long countCancelledByUser(Long userId);
+
+
+@Query("""
+    SELECT new mini.projectt.BusReservation.dto.userDTO.UserRouteAnalyticsDTO(
+        b.trip.source,
+        b.trip.destination,
+        COUNT(DISTINCT b.trip.id),
+        COUNT(b.id),
+        COALESCE(SUM(b.price), 0)
+    )
+    FROM Bookings b
+    WHERE b.user.id = :userId
+      AND b.status = 'BOOKED'
+    GROUP BY b.trip.source, b.trip.destination
+""")
+List<UserRouteAnalyticsDTO> routeAnalyticsByUser(@Param("userId") Long userId);
+
+@Query("""
+    SELECT COALESCE(SUM(b.price), 0)
+    FROM Bookings b
+    WHERE b.user.id = :userId
+      AND b.bookingDate >= :fromDate
+      AND b.status = 'BOOKED'
+""")
+double sumAmountFromDate(
+        @Param("userId") Long userId,
+        @Param("fromDate") LocalDate fromDate
+);
+
+
+@Query("""
+    SELECT COUNT(b.id)
+    FROM Bookings b
+    WHERE b.user.id = :userId
+      AND b.bookingDate >= :fromDate
+      AND b.status = 'BOOKED'
+""")
+long countTicketsFromDate(
+        @Param("userId") Long userId,
+        @Param("fromDate") LocalDate fromDate
+);
+
+@Query("""
+    SELECT COUNT(DISTINCT b.trip.id)
+    FROM Bookings b
+    WHERE b.user.id = :userId
+      AND b.bookingDate >= :fromDate
+      AND b.status = 'BOOKED'
+""")
+long countTripsFromDate(
+        @Param("userId") Long userId,
+        @Param("fromDate") LocalDate fromDate
+);
+
+
+@Query("""
+    SELECT new mini.projectt.BusReservation.dto.userDTO.UserTripDTO(
+        b.bookingCode,
+        b.trip.source,
+        b.trip.destination,
+        b.travelDate,
+        b.seatNumber,
+        b.price,
+        b.status
+    )
+    FROM Bookings b
+    WHERE b.user.id = :userId
+      AND b.bookingCode NOT IN (
+          SELECT v.bookingCode
+          FROM UserTripVisibility v
+          WHERE v.userId = :userId
+            AND v.deleted = true
+      )
+    ORDER BY b.travelDate DESC
+""")
+List<UserTripDTO> findVisibleTrips(@Param("userId") Long userId);
+
+
 
 
 }

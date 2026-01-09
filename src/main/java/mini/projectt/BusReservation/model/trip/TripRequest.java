@@ -10,6 +10,7 @@ import mini.projectt.BusReservation.model.bus.Bus;
 import mini.projectt.BusReservation.model.enums.RequestStatus;
 import mini.projectt.BusReservation.model.owner.Owner;
 
+
 @Entity
 @Table(name = "trip_requests")
 @Getter

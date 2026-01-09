@@ -1,4 +1,4 @@
-package mini.projectt.BusReservation.controller;
+package mini.projectt.BusReservation.controller.userController;
 
 import mini.projectt.BusReservation.dto.ChangePasswordRequestDTO;
 import mini.projectt.BusReservation.dto.UpdateUserProfileDTO;

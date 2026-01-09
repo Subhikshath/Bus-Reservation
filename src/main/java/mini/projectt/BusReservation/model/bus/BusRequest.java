@@ -9,6 +9,7 @@ import mini.projectt.BusReservation.model.owner.Owner;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.List;
 
 @Data
 @NoArgsConstructor
@@ -39,6 +40,13 @@ public class BusRequest  extends BaseAuditEntity {
 
     @Column(nullable = false)
     private int totalSeats;
+
+
+    @ElementCollection
+@CollectionTable(name = "bus_request_gender_seats")
+@Column(name = "seat_number")
+private List<String> genderRestrictedSeats;
+
 
     /* ================= FEATURES (TEMP STORAGE) ================= */
 

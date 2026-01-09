@@ -1,6 +1,7 @@
 package mini.projectt.BusReservation.repository;
 
 import jakarta.persistence.LockModeType;
+import mini.projectt.BusReservation.enums.GenderRestriction;
 import mini.projectt.BusReservation.enums.SeatStatus;
 import mini.projectt.BusReservation.model.trip.TripSeat;
 
@@ -117,5 +118,24 @@ public interface TripSeatRepository extends JpaRepository<TripSeat, Long> {
     WHERE ts.trip.id = :tripId AND ts.status = 'BOOKED'
 """)
     List<TripSeat> forceFindBooked(@Param("tripId") Long tripId);
+
+
+
+List<TripSeat> findByGenderRestrictionAndRestrictionUnlockAtBefore(
+        GenderRestriction genderRestriction,
+        LocalDateTime time
+);
+
+@Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("""
+        SELECT ts FROM TripSeat ts
+        WHERE ts.tripInstance.id = :instanceId
+        AND ts.seatNumber = :seatNumber
+    """)
+    Optional<TripSeat> findByInstanceAndSeatForUpdate(
+        Long instanceId,
+        String seatNumber
+    );
+
 
 }

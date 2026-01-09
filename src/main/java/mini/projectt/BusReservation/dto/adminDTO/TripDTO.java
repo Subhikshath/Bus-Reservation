@@ -5,6 +5,7 @@ import mini.projectt.BusReservation.enums.TripStatus;
 
 import java.time.LocalDate;
 import java.time.LocalTime;
+import java.util.List;
 
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
@@ -36,6 +37,10 @@ public class TripDTO {
 
     @NotNull(message = "Trip type is required")
     private TripType tripType;
+    
+    List<String> genderRestrictedSeats;
+Integer unlockHoursBeforeDeparture;
+
 
     private TripStatus status = TripStatus.ACTIVE;
 

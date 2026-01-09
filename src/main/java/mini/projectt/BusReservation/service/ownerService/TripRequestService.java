@@ -117,6 +117,7 @@ public class TripRequestService {
      * ADMIN → APPROVE
      * ============================================================ */
 
+
     @Transactional
     public void approve(Long requestId) {
 
@@ -132,8 +133,9 @@ public class TripRequestService {
             case ADD -> {
                 TripDTO dto = fromJson(req.getPayload(), TripDTO.class);
                 validateAddTripPayload(dto);
-                Trip trip = tripService.addTrip(dto);
+                Trip trip = tripService.addTripFromRequest(dto, req.getBus());
                 req.setTrip(trip);
+
             }
 
             case UPDATE -> {

@@ -150,52 +150,52 @@ public BusFullResponseDTO getBusFullDetails(Long busId, String ownerEmail) {
 }
 
 
+ @Transactional
+    public void submitBusRequest(String email, BusRequestDTO dto) {
+
+        User user = userRepository.findByEmail(email)
+                .orElseThrow(() -> new RuntimeException("User not found"));
+
+        Owner owner = ownerRepository.findByUser(user)
+                .orElseThrow(() -> new RuntimeException("Owner not approved"));
+
+        BusRequest request = new BusRequest();
+
+        // ===== BASIC BUS INFO =====
+        request.setBusNo(dto.busNo());
+        request.setBusName(dto.busName());
+        request.setBusType(dto.busType());
+        request.setSeatType(dto.seatType());
+        request.setLayout(dto.layout());
+        request.setTotalSeats(dto.totalSeats());
+
+        // ===== OWNER & STATUS =====
+        request.setOwner(owner);
+        request.setStatus(RequestStatus.PENDING);
+        request.setRequestedAt(LocalDateTime.now());
+
+        // ===== FEATURES =====
+        request.setWifi(dto.wifi());
+        request.setChargingPoint(dto.chargingPoint());
+        request.setBlanket(dto.blanket());
+        request.setWaterBottle(dto.waterBottle());
+        request.setCctv(dto.cctv());
+        request.setGps(dto.gps());
+        request.setEmergencyExit(dto.emergencyExit());
+
+        // ===== COMPLIANCE =====
+        request.setRcNumber(dto.rcNumber());
+        request.setInsuranceNumber(dto.insuranceNumber());
+        request.setPermitType(dto.permitType());
+        request.setInsuranceExpiry(dto.insuranceExpiry());
+        request.setPermitExpiry(dto.permitExpiry());
+        request.setPollutionCertificate(dto.pollutionCertificate());
+
+        busRequestRepository.save(request);
+    } 
 
 
 
-  @Transactional
-public void submitBusRequest(String email, BusRequestDTO dto) {
-
-    User user = userRepository.findByEmail(email)
-            .orElseThrow(() -> new RuntimeException("User not found"));
-
-    Owner owner = ownerRepository.findByUser(user)
-            .orElseThrow(() -> new RuntimeException("Owner not approved by admin"));
-
-    BusRequest request = new BusRequest();
-
-    // Basic bus info
-    request.setBusNo(dto.busNo());
-    request.setBusName(dto.busName());
-    request.setBusType(dto.busType());
-    request.setSeatType(dto.seatType());
-    request.setLayout(dto.layout());
-    request.setTotalSeats(dto.totalSeats());
-
-    // Owner & status
-    request.setOwner(owner);
-    request.setStatus(RequestStatus.PENDING);
-    request.setRequestedAt(LocalDateTime.now());
-
-    // ===== FEATURES =====
-    request.setWifi(dto.wifi());
-    request.setChargingPoint(dto.chargingPoint());
-    request.setBlanket(dto.blanket());
-    request.setWaterBottle(dto.waterBottle());
-    request.setCctv(dto.cctv());
-    request.setGps(dto.gps());
-    request.setEmergencyExit(dto.emergencyExit());
-
-    // ===== COMPLIANCE =====
-    request.setRcNumber(dto.rcNumber());
-    request.setInsuranceNumber(dto.insuranceNumber());
-    request.setPermitType(dto.permitType());
-    request.setInsuranceExpiry(dto.insuranceExpiry());
-    request.setPermitExpiry(dto.permitExpiry());
-    request.setPollutionCertificate(dto.pollutionCertificate());
-
-    busRequestRepository.save(request);
-}
 
 
  @Transactional
