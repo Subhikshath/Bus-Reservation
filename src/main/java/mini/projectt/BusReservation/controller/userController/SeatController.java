@@ -7,6 +7,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
 
@@ -63,106 +64,251 @@ public class SeatController {
     }
 
     /* ---------------- HOLD ---------------- */
-    @PostMapping("/hold")
-    public ResponseEntity<Map<String, Object>> holdSeat(@RequestBody Map<String, Object> request) {
+   @PostMapping("/hold")
+    public ResponseEntity<Map<String, Object>> holdSeat(
+            @RequestBody Map<String, Object> request
+    ) {
         try {
-            if (request == null || !request.containsKey("tripId") || !request.containsKey("seatNumber") || !request.containsKey("userId")) {
-                return ResponseEntity.badRequest().body(Map.of("success", false, "message", "Missing required fields: tripId, seatNumber, userId"));
-            }
             Long tripId = ((Number) request.get("tripId")).longValue();
+            LocalDate travelDate = LocalDate.parse(request.get("travelDate").toString());
             String seatNumber = request.get("seatNumber").toString();
             Long userId = ((Number) request.get("userId")).longValue();
-            String gender = request.containsKey("gender") ? request.get("gender").toString() : "N";
-            return ResponseEntity.ok(seatService.holdSeat(tripId, seatNumber, userId, gender));
+            String gender = request.getOrDefault("gender", "N").toString();
+
+            return ResponseEntity.ok(
+                    seatService.holdSeat(tripId, travelDate, seatNumber, userId, gender)
+            );
         } catch (Exception e) {
-            return ResponseEntity.status(500).body(Map.of("success", false, "message", "Error holding seat: " + e.getMessage()));
+            return ResponseEntity.status(500).body(
+                    Map.of("success", false, "message", e.getMessage())
+            );
         }
     }
 
-    @PostMapping("/hold-multiple")
-    public ResponseEntity<Map<String, Object>> holdMultipleSeats(@RequestBody Map<String, Object> request) {
-        try {
-            if (request == null || !request.containsKey("tripId") || !request.containsKey("seatNumbers") || !request.containsKey("userId")) {
-                return ResponseEntity.badRequest().body(Map.of("success", false, "message", "Missing required fields: tripId, seatNumbers, userId"));
-            }
-            Long tripId = ((Number) request.get("tripId")).longValue();
-            List<String> seatNumbers = (List<String>) request.get("seatNumbers");
-            Long userId = ((Number) request.get("userId")).longValue();
-            String gender = request.containsKey("gender") ? request.get("gender").toString() : "N";
-            return ResponseEntity.ok(seatService.holdMultipleSeats(tripId, seatNumbers, userId, gender));
-        } catch (Exception e) {
-            return ResponseEntity.status(500).body(Map.of("success", false, "message", "Error holding multiple seats: " + e.getMessage()));
-        }
-    }
+  @PostMapping("/hold-multiple")
+public ResponseEntity<Map<String, Object>> holdMultipleSeats(
+        @RequestBody Map<String, Object> request
+) {
+    try {
+        if (request == null
+                || !request.containsKey("tripId")
+                || !request.containsKey("travelDate")
+                || !request.containsKey("seatNumbers")
+                || !request.containsKey("userId")) {
 
-    @PostMapping("/hold-group")
-    public ResponseEntity<Map<String, Object>> holdSeatGroup(@RequestBody Map<String, Object> request) {
-        try {
-            if (request == null || !request.containsKey("tripId") || !request.containsKey("groupName") || !request.containsKey("userId")) {
-                return ResponseEntity.badRequest().body(Map.of("success", false, "message", "Missing required fields: tripId, groupName, userId"));
-            }
-            Long tripId = ((Number) request.get("tripId")).longValue();
-            String groupName = request.get("groupName").toString();
-            Long userId = ((Number) request.get("userId")).longValue();
-            int minutes = request.containsKey("minutes") ? ((Number) request.get("minutes")).intValue() : 5;
-            return ResponseEntity.ok(seatService.holdSeatGroup(tripId, groupName, userId, minutes));
-        } catch (Exception e) {
-            return ResponseEntity.status(500).body(Map.of("success", false, "message", "Error holding seat group: " + e.getMessage()));
+            return ResponseEntity.badRequest().body(Map.of(
+                    "success", false,
+                    "message", "Missing required fields: tripId, travelDate, seatNumbers, userId"
+            ));
         }
+
+        Long tripId = ((Number) request.get("tripId")).longValue();
+        LocalDate travelDate = LocalDate.parse(request.get("travelDate").toString());
+        List<String> seatNumbers = (List<String>) request.get("seatNumbers");
+        Long userId = ((Number) request.get("userId")).longValue();
+        String gender = request.containsKey("gender")
+                ? request.get("gender").toString()
+                : "N";
+
+        return ResponseEntity.ok(
+                seatService.holdMultipleSeats(
+                        tripId,
+                        travelDate,   // ✅ CRITICAL
+                        seatNumbers,
+                        userId,
+                        gender
+                )
+        );
+
+    } catch (Exception e) {
+        return ResponseEntity.status(500).body(Map.of(
+                "success", false,
+                "message", "Error holding multiple seats: " + e.getMessage()
+        ));
     }
+}
+
+
+   @PostMapping("/hold-group")
+public ResponseEntity<Map<String, Object>> holdSeatGroup(
+        @RequestBody Map<String, Object> request
+) {
+    try {
+        if (request == null
+                || !request.containsKey("tripId")
+                || !request.containsKey("travelDate")
+                || !request.containsKey("groupName")
+                || !request.containsKey("userId")) {
+
+            return ResponseEntity.badRequest().body(Map.of(
+                    "success", false,
+                    "message", "Missing required fields: tripId, travelDate, groupName, userId"
+            ));
+        }
+
+        Long tripId = ((Number) request.get("tripId")).longValue();
+        LocalDate travelDate = LocalDate.parse(request.get("travelDate").toString());
+        String groupName = request.get("groupName").toString();
+        Long userId = ((Number) request.get("userId")).longValue();
+        int minutes = request.containsKey("minutes")
+                ? ((Number) request.get("minutes")).intValue()
+                : 5;
+
+        return ResponseEntity.ok(
+                seatService.holdSeatGroup(
+                        tripId,
+                        travelDate,   // ✅ CRITICAL
+                        groupName,
+                        userId,
+                        minutes
+                )
+        );
+
+    } catch (Exception e) {
+        return ResponseEntity.status(500).body(Map.of(
+                "success", false,
+                "message", "Error holding seat group: " + e.getMessage()
+        ));
+    }
+}
+
 
     /* ---------------- BOOK ---------------- */
-    @PostMapping("/book")
-    public ResponseEntity<Map<String, Object>> bookSeat(@RequestBody Map<String, Object> request) {
-        try {
-            if (request == null || !request.containsKey("tripId") || !request.containsKey("seatNumber") || !request.containsKey("userId")) {
-                return ResponseEntity.badRequest().body(Map.of("success", false, "message", "Missing required fields: tripId, seatNumber, userId"));
-            }
-            Long tripId = ((Number) request.get("tripId")).longValue();
-            String seatNumber = request.get("seatNumber").toString();
-            Long userId = ((Number) request.get("userId")).longValue();
-            String gender = request.containsKey("gender") ? request.get("gender").toString() : "N";
+   @PostMapping("/book")
+public ResponseEntity<Map<String, Object>> bookSeat(
+        @RequestBody Map<String, Object> request
+) {
+    try {
+        if (request == null
+                || !request.containsKey("tripId")
+                || !request.containsKey("travelDate")
+                || !request.containsKey("seatNumber")
+                || !request.containsKey("userId")) {
 
-            Map<String, Object> response = seatService.bookSeat(tripId, seatNumber, userId, gender);
-            // Check if booking was successful
-            if (response.containsKey("success") && Boolean.FALSE.equals(response.get("success"))) {
-                return ResponseEntity.badRequest().body(response);
-            }
-            return ResponseEntity.ok(response);
-        } catch (Exception e) {
-            return ResponseEntity.status(500).body(Map.of("success", false, "message", "Error booking seat: " + e.getMessage()));
+            return ResponseEntity.badRequest().body(Map.of(
+                    "success", false,
+                    "message", "Missing required fields: tripId, travelDate, seatNumber, userId"
+            ));
         }
-    }
 
-    @PostMapping("/book-multiple")
-    public ResponseEntity<Map<String, Object>> bookMultipleSeats(@RequestBody Map<String, Object> request) {
-        try {
-            if (request == null || !request.containsKey("tripId") || !request.containsKey("seatNumbers") || !request.containsKey("userId")) {
-                return ResponseEntity.badRequest().body(Map.of("success", false, "message", "Missing required fields: tripId, seatNumbers, userId"));
-            }
-            Long tripId = ((Number) request.get("tripId")).longValue();
-            List<String> seatNumbers = (List<String>) request.get("seatNumbers");
-            Long userId = ((Number) request.get("userId")).longValue();
-            return ResponseEntity.ok(seatService.bookMultipleSeats(tripId, seatNumbers, userId));
-        } catch (Exception e) {
-            return ResponseEntity.status(500).body(Map.of("success", false, "message", "Error booking multiple seats: " + e.getMessage()));
-        }
-    }
+        Long tripId = ((Number) request.get("tripId")).longValue();
+        LocalDate travelDate =
+                LocalDate.parse(request.get("travelDate").toString());
+        String seatNumber = request.get("seatNumber").toString();
+        Long userId = ((Number) request.get("userId")).longValue();
+        String gender = request.containsKey("gender")
+                ? request.get("gender").toString()
+                : "N";
 
-    @PostMapping("/book-group")
-    public ResponseEntity<Map<String, Object>> bookSeatGroup(@RequestBody Map<String, Object> request) {
-        try {
-            if (request == null || !request.containsKey("tripId") || !request.containsKey("groupName") || !request.containsKey("userId")) {
-                return ResponseEntity.badRequest().body(Map.of("success", false, "message", "Missing required fields: tripId, groupName, userId"));
-            }
-            Long tripId = ((Number) request.get("tripId")).longValue();
-            String groupName = request.get("groupName").toString();
-            Long userId = ((Number) request.get("userId")).longValue();
-            return ResponseEntity.ok(seatService.bookSeatGroup(tripId, groupName, userId));
-        } catch (Exception e) {
-            return ResponseEntity.status(500).body(Map.of("success", false, "message", "Error booking seat group: " + e.getMessage()));
+        Map<String, Object> response =
+                seatService.bookSeat(
+                        tripId,
+                        travelDate,
+                        seatNumber,
+                        userId,
+                        gender
+                );
+
+        if (Boolean.FALSE.equals(response.get("success"))) {
+            return ResponseEntity.badRequest().body(response);
         }
+
+        return ResponseEntity.ok(response);
+
+    } catch (Exception e) {
+        return ResponseEntity.status(500).body(Map.of(
+                "success", false,
+                "message", "Error booking seat: " + e.getMessage()
+        ));
     }
+}
+
+
+  @PostMapping("/book-multiple")
+public ResponseEntity<Map<String, Object>> bookMultipleSeats(
+        @RequestBody Map<String, Object> request
+) {
+    try {
+        if (request == null
+                || !request.containsKey("tripId")
+                || !request.containsKey("travelDate")
+                || !request.containsKey("seatNumbers")
+                || !request.containsKey("userId")) {
+
+            return ResponseEntity.badRequest().body(Map.of(
+                    "success", false,
+                    "message",
+                    "Missing required fields: tripId, travelDate, seatNumbers, userId"
+            ));
+        }
+
+        Long tripId = ((Number) request.get("tripId")).longValue();
+        LocalDate travelDate =
+                LocalDate.parse(request.get("travelDate").toString());
+        List<String> seatNumbers =
+                (List<String>) request.get("seatNumbers");
+        Long userId = ((Number) request.get("userId")).longValue();
+
+        Map<String, Object> response =
+                seatService.bookMultipleSeats(
+                        tripId, travelDate, seatNumbers, userId
+                );
+
+        if (Boolean.FALSE.equals(response.get("success"))) {
+            return ResponseEntity.badRequest().body(response);
+        }
+
+        return ResponseEntity.ok(response);
+
+    } catch (Exception e) {
+        return ResponseEntity.status(500).body(Map.of(
+                "success", false,
+                "message", "Error booking multiple seats: " + e.getMessage()
+        ));
+    }
+}
+
+
+   @PostMapping("/book-group")
+public ResponseEntity<Map<String, Object>> bookSeatGroup(
+        @RequestBody Map<String, Object> request) {
+
+    try {
+        if (request == null
+                || !request.containsKey("tripId")
+                || !request.containsKey("travelDate")
+                || !request.containsKey("groupName")
+                || !request.containsKey("userId")) {
+
+            return ResponseEntity.badRequest().body(
+                    Map.of(
+                            "success", false,
+                            "message",
+                            "Missing required fields: tripId, travelDate, groupName, userId"
+                    )
+            );
+        }
+
+        Long tripId = ((Number) request.get("tripId")).longValue();
+        LocalDate travelDate = LocalDate.parse(request.get("travelDate").toString());
+        String groupName = request.get("groupName").toString();
+        Long userId = ((Number) request.get("userId")).longValue();
+
+        Map<String, Object> response =
+                seatService.bookSeatGroup(tripId, travelDate, groupName, userId);
+
+        return ResponseEntity.ok(response);
+
+    } catch (Exception e) {
+        return ResponseEntity.status(500).body(
+                Map.of(
+                        "success", false,
+                        "message", "Error booking seat group: " + e.getMessage()
+                )
+        );
+    }
+}
+
 
     /* ---------------- CANCEL ---------------- */
   @DeleteMapping("/cancel")
@@ -201,37 +347,61 @@ public ResponseEntity<Map<String, Object>> cancelSeatsByBookingCode(
     }
 
     /* ---------------- CHECK AVAILABILITY ---------------- */
-    @GetMapping("/check-availability")
-    public ResponseEntity<Map<String, Object>> checkAvailability(@RequestParam Long tripId,
-                                                                 @RequestParam String seatNumber) {
+   @GetMapping("/check-availability")
+    public ResponseEntity<Map<String, Object>> checkAvailability(
+            @RequestParam Long tripId,
+            @RequestParam LocalDate travelDate,
+            @RequestParam String seatNumber
+    ) {
         try {
-            if (tripId == null || seatNumber == null || seatNumber.isBlank()) {
-                return ResponseEntity.badRequest().body(Map.of("success", false, "message", "Missing required parameters: tripId, seatNumber"));
+            if (tripId == null || travelDate == null ||
+                seatNumber == null || seatNumber.isBlank()) {
+
+                return ResponseEntity.badRequest().body(
+                        Map.of("success", false, "message",
+                                "Missing required parameters: tripId, travelDate, seatNumber")
+                );
             }
-            boolean available = seatService.isSeatAvailable(tripId, seatNumber);
+
+            boolean available =
+                    seatService.isSeatAvailable(tripId, travelDate, seatNumber);
+
             return ResponseEntity.ok(Map.of(
+                    "success", true,
                     "tripId", tripId,
+                    "travelDate", travelDate,
                     "seatNumber", seatNumber,
-                    "available", available,
-                    "success", true
+                    "available", available
             ));
         } catch (Exception e) {
-            return ResponseEntity.status(500).body(Map.of("success", false, "message", "Error checking availability: " + e.getMessage()));
+            return ResponseEntity.status(500).body(
+                    Map.of("success", false, "message", e.getMessage())
+            );
         }
     }
 
-    /* ---------------- NEARBY GENDER CHECK ---------------- */
-    @GetMapping("/nearby-gender")
-    public ResponseEntity<List<Map<String, String>>> getNearbySeatsGender(@RequestParam Long tripId,
-                                                                          @RequestParam String seatNumber) {
-        return ResponseEntity.ok(seatService.getNearbySeatsGender(tripId, seatNumber));
-    }
 
+    /* ---------------- NEARBY GENDER CHECK ---------------- */
+     @GetMapping("/nearby-gender")
+    public ResponseEntity<List<Map<String, String>>> getNearbySeatsGender(
+            @RequestParam Long tripId,
+            @RequestParam LocalDate travelDate,
+            @RequestParam String seatNumber
+    ) {
+        return ResponseEntity.ok(
+                seatService.getNearbySeatsGender(tripId, travelDate, seatNumber)
+        );
+    }
     /* ---------------- BEST AVAILABLE SUGGESTION ---------------- */
-    @GetMapping("/suggest-best")
-    public ResponseEntity<Map<String, Object>> suggestBestAvailableSeats(@RequestParam Long tripId,
-                                                                         @RequestParam int count) {
-        return ResponseEntity.ok(seatService.suggestBestAvailableSeats(tripId, count));
+@GetMapping("/suggest-best")
+    public ResponseEntity<Map<String, Object>> suggestBestAvailableSeats(
+            @RequestParam Long tripId,
+            @RequestParam LocalDate travelDate,
+            @RequestParam int count
+    ) {
+        return ResponseEntity.ok(
+                seatService.suggestBestAvailableSeats(tripId, travelDate, count)
+        );
     }
 
     /* ---------------- SUGGEST BASED ON USER HISTORY ---------------- */
@@ -241,46 +411,69 @@ public ResponseEntity<Map<String, Object>> cancelSeatsByBookingCode(
         return ResponseEntity.ok(seatService.suggestSeatsBasedOnHistory(userId, count));
     }
 
-    /* ---------------- GROUP SEAT SEARCH ---------------- */
-    @GetMapping("/group-search")
-    public ResponseEntity<Map<String, Object>> getGroupSeats(@RequestParam Long tripId,
-                                                             @RequestParam int passengerCount) {
-        return ResponseEntity.ok(seatService.getGroupSeats(tripId, passengerCount));
+    /* ---------------- GROUP SEAT SEARCH ---------------- */ @GetMapping("/group-search")
+    public ResponseEntity<Map<String, Object>> getGroupSeats(
+            @RequestParam Long tripId,
+            @RequestParam LocalDate travelDate,
+            @RequestParam int passengerCount
+    ) {
+        return ResponseEntity.ok(
+                seatService.getGroupSeats(tripId, travelDate, passengerCount)
+        );
     }
 
     /* ---------------- GROUP CHANGE ---------------- */
-    @PostMapping("/change-group")
-    public ResponseEntity<Map<String, Object>> changeGroupSeats(@RequestBody Map<String, Object> request) {
+ @PostMapping("/change-group")
+    public ResponseEntity<Map<String, Object>> changeGroupSeats(
+            @RequestBody Map<String, Object> request
+    ) {
         try {
-            if (request == null || !request.containsKey("bookingCode") || !request.containsKey("newGroupId")) {
-                return ResponseEntity.badRequest().body(Map.of("success", false, "message", "Missing required fields: bookingCode, newGroupId"));
+            if (request == null ||
+                !request.containsKey("bookingCode") ||
+                !request.containsKey("newGroupId") ||
+                !request.containsKey("travelDate")) {
+
+                return ResponseEntity.badRequest().body(
+                        Map.of("success", false,
+                                "message", "Missing bookingCode, newGroupId, travelDate")
+                );
             }
+
             String bookingCode = request.get("bookingCode").toString();
             String newGroupId = request.get("newGroupId").toString();
-            Map<String, Object> response = seatService.changeGroupSeats(bookingCode, newGroupId);
-            
-            // Check if operation was successful
-            if (response.containsKey("success") && Boolean.FALSE.equals(response.get("success"))) {
-                return ResponseEntity.badRequest().body(response);
-            }
-            return ResponseEntity.ok(response);
+            LocalDate travelDate =
+                    LocalDate.parse(request.get("travelDate").toString());
+
+            return ResponseEntity.ok(
+                    seatService.changeGroupSeats(
+                            bookingCode,
+                            newGroupId,
+                            travelDate
+                    )
+            );
         } catch (Exception e) {
-            return ResponseEntity.status(500).body(Map.of("success", false, "message", "Error changing group: " + e.getMessage()));
+            return ResponseEntity.status(500).body(
+                    Map.of("success", false, "message", e.getMessage())
+            );
         }
     }
 
     /* ---------------- BEST GROUP SUGGESTION ---------------- */
-    @GetMapping("/suggest-best-group")
-    public ResponseEntity<Map<String, Object>> suggestBestGroup(@RequestParam Long tripId,
-                                                                @RequestParam int passengerCount) {
-        try {
-            if (tripId == null || passengerCount <= 0) {
-                return ResponseEntity.badRequest().body(Map.of("success", false, "message", "Invalid tripId or passengerCount"));
-            }
-            return ResponseEntity.ok(seatService.suggestBestGroup(tripId, passengerCount));
-        } catch (Exception e) {
-            return ResponseEntity.status(500).body(Map.of("success", false, "message", "Error suggesting group: " + e.getMessage()));
+     @GetMapping("/suggest-best-group")
+    public ResponseEntity<Map<String, Object>> suggestBestGroup(
+            @RequestParam Long tripId,
+            @RequestParam LocalDate travelDate,
+            @RequestParam int passengerCount
+    ) {
+        if (tripId == null || travelDate == null || passengerCount <= 0) {
+            return ResponseEntity.badRequest().body(
+                    Map.of("success", false, "message", "Invalid parameters")
+            );
         }
+
+        return ResponseEntity.ok(
+                seatService.suggestBestGroup(tripId, travelDate, passengerCount)
+        );
     }
 
     /* ---------------- SEAT AVAILABILITY SUMMARY ---------------- */

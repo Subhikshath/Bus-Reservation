@@ -24,71 +24,71 @@ public class BookingsService {
     /**
      * ✅ CREATE BOOKING (WITH OWNER & BUS STATUS CHECK)
      */
-    @Transactional
-    public Bookings createBooking(Bookings booking) {
+    // @Transactional
+    // public Bookings createBooking(Bookings booking) {
 
-        if (booking == null || booking.getTrip() == null) {
-            throw new IllegalArgumentException("Booking or Trip cannot be null");
-        }
+    //     if (booking == null || booking.getTrip() == null) {
+    //         throw new IllegalArgumentException("Booking or Trip cannot be null");
+    //     }
 
-        Trip trip = booking.getTrip();
-        Bus bus = trip.getBus();
+    //     Trip trip = booking.getTrip();
+    //     Bus bus = trip.getBus();
 
-        /* ================= CRITICAL BUSINESS RULE ================= */
+    //     /* ================= CRITICAL BUSINESS RULE ================= */
 
-        // ❌ Block booking if OWNER is RESTRICTED or REMOVED
-        if (bus.getOwner().getStatus() != OwnerStatus.ACTIVE) {
-            throw new RuntimeException(
-                "Bookings are temporarily disabled for this bus (Owner restricted)"
-            );
-        }
+    //     // ❌ Block booking if OWNER is RESTRICTED or REMOVED
+    //     if (bus.getOwner().getStatus() != OwnerStatus.ACTIVE) {
+    //         throw new RuntimeException(
+    //             "Bookings are temporarily disabled for this bus (Owner restricted)"
+    //         );
+    //     }
 
-        // ❌ Block booking if BUS is RESTRICTED or REMOVED
-        if (bus.getStatus() != BusStatus.ACTIVE) {
-            throw new RuntimeException(
-                "Bookings are temporarily disabled for this bus"
-            );
-        }
+    //     // ❌ Block booking if BUS is RESTRICTED or REMOVED
+    //     if (bus.getStatus() != BusStatus.ACTIVE) {
+    //         throw new RuntimeException(
+    //             "Bookings are temporarily disabled for this bus"
+    //         );
+    //     }
 
-        /* ================= SEAT AVAILABILITY ================= */
+    //     /* ================= SEAT AVAILABILITY ================= */
 
-        if (trip.getAvailableSeats() <= 0) {
-            throw new RuntimeException("No seats available for this trip");
-        }
+    //     if (trip.getAvailableSeats() <= 0) {
+    //         throw new RuntimeException("No seats available for this trip");
+    //     }
 
-        /* ================= CREATE BOOKING ================= */
+    //     /* ================= CREATE BOOKING ================= */
 
-        booking.setBookingCode(
-                UUID.randomUUID().toString().substring(0, 8).toUpperCase()
-        );
-        booking.setStatus("BOOKED");
+    //     booking.setBookingCode(
+    //             UUID.randomUUID().toString().substring(0, 8).toUpperCase()
+    //     );
+    //     booking.setStatus("BOOKED");
 
-        // Reduce available seats
-        trip.setAvailableSeats(trip.getAvailableSeats() - 1);
+    //     // Reduce available seats
+    //     trip.setAvailableSeats(trip.getAvailableSeats() - 1);
 
-        return bookingRepository.save(booking);
-    }
+    //     return bookingRepository.save(booking);
+    // }
 
     /**
      * ✅ CANCEL BOOKING (ALLOWED EVEN IF OWNER IS RESTRICTED)
      */
-    @Transactional
-    public void cancelBooking(Bookings booking) {
+    // @Transactional
+    // public void cancelBooking(Bookings booking) {
 
-        if (booking == null || booking.getTrip() == null) {
-            throw new IllegalArgumentException("Booking or Trip cannot be null");
-        }
+    //     if (booking == null || booking.getTrip() == null) {
+    //         throw new IllegalArgumentException("Booking or Trip cannot be null");
+    //     }
 
-        if (!"CANCELLED".equals(booking.getStatus())) {
+    //     if (!"CANCELLED".equals(booking.getStatus())) {
 
-            booking.setStatus("CANCELLED");
+    //         booking.setStatus("CANCELLED");
 
-            Trip trip = booking.getTrip();
-            trip.setAvailableSeats(trip.getAvailableSeats() + 1);
+    //         Trip trip = booking.getTrip();
+    //         trip.setAvailableSeats(trip.getAvailableSeats() + 1);
 
-            bookingRepository.save(booking);
-        }
-    }
+    //         bookingRepository.save(booking);
+    //     }
+    // }
 
     /**
      * Get all bookings

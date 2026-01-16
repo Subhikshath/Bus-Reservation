@@ -21,23 +21,36 @@ import java.util.List;
 @JsonIgnoreProperties({"hibernateLazyInitializer", "handler"})
 public class Trip extends BaseAuditEntity {
 
+    /* ================= PRIMARY KEY ================= */
+
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
-    /* ---------------- RELATION ---------------- */
+    /* ================= RELATIONS ================= */
 
-    @ManyToOne(fetch = FetchType.LAZY)
+    @ManyToOne(fetch = FetchType.LAZY, optional = false)
     @JoinColumn(name = "bus_id", nullable = false)
     @JsonIgnoreProperties({"trips", "busSeats"})
     private Bus bus;
 
-    @OneToMany(mappedBy = "trip")
-@JsonIgnore
-private List<Bookings> bookings;
+    @OneToMany(mappedBy = "trip", fetch = FetchType.LAZY)
+    @JsonIgnore
+    private List<Bookings> bookings = new ArrayList<>();
 
+    /**
+     * ONE trip → MANY date-based instances
+     */
+    @OneToMany(
+            mappedBy = "trip",
+            fetch = FetchType.LAZY,
+            cascade = CascadeType.ALL,
+            orphanRemoval = true
+    )
+    @JsonIgnore
+    private List<TripInstance> instances = new ArrayList<>();
 
-    /* ---------------- BASIC DETAILS ---------------- */
+    /* ================= BASIC DETAILS ================= */
 
     @Column(nullable = false)
     private String source;
@@ -45,10 +58,25 @@ private List<Bookings> bookings;
     @Column(nullable = false)
     private String destination;
 
-    // Nullable for DAILY trips
+    /* ================= DATE HANDLING ================= */
+
+    /**
+     * ONE_TIME trip → travelDate is used
+     * DAILY trip   → travelDate MUST be NULL
+     */
     @Column(nullable = true)
     private LocalDate travelDate;
 
+    /**
+     * DAILY trip only
+     */
+    @Column(nullable = true)
+    private LocalDate startDate;
+
+    @Column(nullable = true)
+    private LocalDate endDate;
+
+    /* ================= TIME ================= */
 
     @Column(nullable = false)
     private LocalTime departureTime;
@@ -56,14 +84,12 @@ private List<Bookings> bookings;
     @Column(nullable = false)
     private LocalTime arrivalTime;
 
+    /* ================= PRICING ================= */
+
     @Column(nullable = false)
     private double price;
 
-    @Column(nullable = false)
-    private int availableSeats;
-
-    @Column(nullable = false)
-    private int remainingSeats;
+    /* ================= TYPE & STATUS ================= */
 
     @Enumerated(EnumType.STRING)
     @Column(nullable = false)
@@ -73,22 +99,74 @@ private List<Bookings> bookings;
     @Column(nullable = false)
     private TripStatus status = TripStatus.ACTIVE;
 
-    /* ---------------- SEATS (NO CASCADE) ---------------- */
+    /* ================= VALIDATION ================= */
 
-    @OneToMany(mappedBy = "trip", fetch = FetchType.LAZY)
-    private List<TripSeat> seats = new ArrayList<>();
+    @PrePersist
+    @PreUpdate
+    private void validateDates() {
 
-    /* ---------------- BUSINESS METHODS ---------------- */
+        if (tripType == TripType.ONE_TIME) {
 
-    public void decrementRemainingSeats(int count) {
-        if (count <= 0) return;
-        if (remainingSeats >= count) remainingSeats -= count;
-        else throw new RuntimeException("❌ Not enough remaining seats");
+            if (travelDate == null) {
+                throw new IllegalStateException(
+                        "ONE_TIME trip must have travelDate"
+                );
+            }
+
+            // Clear DAILY fields
+            startDate = null;
+            endDate = null;
+        }
+
+        if (tripType == TripType.DAILY) {
+
+            if (startDate == null || endDate == null) {
+                throw new IllegalStateException(
+                        "DAILY trip must have startDate and endDate"
+                );
+            }
+
+            if (startDate.isAfter(endDate)) {
+                throw new IllegalStateException(
+                        "startDate cannot be after endDate"
+                );
+            }
+
+            // Clear ONE_TIME field
+            travelDate = null;
+        }
     }
 
-    public void incrementRemainingSeats(int count) {
-        if (count <= 0) return;
-        if (remainingSeats + count <= availableSeats) remainingSeats += count;
-        else throw new RuntimeException("❌ Remaining seats exceed limit");
+    /* ================= SEAT HELPERS (SAFE) ================= */
+
+    /**
+     * ✅ Get TripInstance for a specific date
+     */
+    @JsonIgnore
+    public TripInstance getInstanceByDate(LocalDate date) {
+        if (date == null || instances == null) return null;
+
+        return instances.stream()
+                .filter(i -> date.equals(i.getTravelDate()))
+                .findFirst()
+                .orElse(null);
+    }
+
+    /**
+     * ✅ SAFE helper (used by services)
+     */
+    @JsonIgnore
+    public int getAvailableSeats(LocalDate date) {
+        TripInstance instance = getInstanceByDate(date);
+        return instance != null ? instance.getAvailableSeats() : 0;
+    }
+
+    /**
+     * ✅ SAFE helper (used by services)
+     */
+    @JsonIgnore
+    public int getRemainingSeats(LocalDate date) {
+        TripInstance instance = getInstanceByDate(date);
+        return instance != null ? instance.getRemainingSeats() : 0;
     }
 }

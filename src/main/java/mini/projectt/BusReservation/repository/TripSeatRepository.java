@@ -119,6 +119,16 @@ public interface TripSeatRepository extends JpaRepository<TripSeat, Long> {
 """)
     List<TripSeat> forceFindBooked(@Param("tripId") Long tripId);
 
+@Lock(LockModeType.PESSIMISTIC_WRITE)
+@Query("""
+    SELECT ts FROM TripSeat ts
+    WHERE ts.tripInstance.id = :instanceId
+      AND ts.seatNumber IN :seatNumbers
+""")
+List<TripSeat> findNearbySeatsForUpdate(
+        Long instanceId,
+        List<String> seatNumbers
+);
 
 
 List<TripSeat> findByGenderRestrictionAndRestrictionUnlockAtBefore(
@@ -127,15 +137,57 @@ List<TripSeat> findByGenderRestrictionAndRestrictionUnlockAtBefore(
 );
 
 @Lock(LockModeType.PESSIMISTIC_WRITE)
-    @Query("""
-        SELECT ts FROM TripSeat ts
-        WHERE ts.tripInstance.id = :instanceId
-        AND ts.seatNumber = :seatNumber
-    """)
-    Optional<TripSeat> findByInstanceAndSeatForUpdate(
-        Long instanceId,
+@Query("""
+    SELECT ts
+    FROM TripSeat ts
+    WHERE ts.tripInstance.id = :instanceId
+      AND ts.seatNumber = :seatNumber
+""")
+Optional<TripSeat> findByTripInstanceAndSeatNumberForUpdate(
+        @Param("instanceId") Long instanceId,
+        @Param("seatNumber") String seatNumber
+);
+
+
+
+
+@Query("""
+    SELECT ts FROM TripSeat ts
+    WHERE ts.tripInstance.id = :instanceId
+      AND ts.seatNumber = :seatNumber
+""")
+Optional<TripSeat> findByTripInstanceAndSeatNumber(
+        @Param("instanceId") Long instanceId,
+        @Param("seatNumber") String seatNumber
+);
+
+
+@Query("""
+    SELECT ts FROM TripSeat ts
+    WHERE ts.tripInstance.id = :instanceId
+      AND ts.status = 'AVAILABLE'
+""")
+List<TripSeat> findAvailableByTripInstance(
+        @Param("instanceId") Long instanceId
+);
+
+
+    Optional<TripSeat> findByTripInstanceIdAndSeatNumber(
+        Long tripInstanceId,
         String seatNumber
-    );
+);
+
+@Lock(LockModeType.PESSIMISTIC_WRITE)
+@Query("""
+    SELECT ts
+    FROM TripSeat ts
+    WHERE ts.tripInstance.id = :instanceId
+      AND ts.seatNumber IN :seatNumbers
+""")
+List<TripSeat> findByTripInstanceAndSeatNumberInForUpdate(
+        @Param("instanceId") Long instanceId,
+        @Param("seatNumbers") List<String> seatNumbers
+);
 
 
 }

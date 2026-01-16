@@ -9,11 +9,13 @@ import org.springframework.transaction.annotation.Transactional;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 
+import lombok.RequiredArgsConstructor;
 import mini.projectt.BusReservation.dto.FieldChangeDTO;
 import mini.projectt.BusReservation.dto.TripSnapshotDTO;
 import mini.projectt.BusReservation.dto.adminDTO.TripDTO;
 import mini.projectt.BusReservation.dto.adminDTO.TripRequestAdminDTO;
 import mini.projectt.BusReservation.enums.TripRequestType;
+import mini.projectt.BusReservation.enums.TripType;
 import mini.projectt.BusReservation.model.bus.Bus;
 import mini.projectt.BusReservation.model.enums.RequestStatus;
 import mini.projectt.BusReservation.model.owner.Owner;
@@ -26,11 +28,8 @@ import mini.projectt.BusReservation.repository.ownerRepository.OwnerRepository;
 import mini.projectt.BusReservation.repository.ownerRepository.TripRequestRepository;
 import mini.projectt.BusReservation.util.TripDiffUtil;
 
-
-
-
-
 @Service
+@RequiredArgsConstructor
 public class TripRequestService {
 
     private final TripRequestRepository repo;
@@ -40,33 +39,12 @@ public class TripRequestService {
     private final OwnerRepository ownerRepository;
     private final BookingRepository bookingRepository;
     private final ObjectMapper mapper;
-
-    public TripRequestService(
-            TripRequestRepository repo,
-            TripRepository tripRepository,
-            TripService tripService,
-            BusRepository busRepository,
-            OwnerRepository ownerRepository,
-            BookingRepository bookingRepository,
-            ObjectMapper mapper) {
-
-        this.repo = repo;
-        this.tripRepository = tripRepository;
-        this.tripService = tripService;
-        this.busRepository = busRepository;
-        this.ownerRepository = ownerRepository;
-        this.bookingRepository = bookingRepository;
-        this.mapper = mapper;
-    }
-
-
-
+    private final TripInstanceService tripInstanceService;
 
     /* ============================================================
      * OWNER → CREATE REQUESTS
      * ============================================================ */
 
-    // ---------- ADD ----------
     @Transactional
     public void createAddRequest(String email, Long busId, TripDTO dto) {
 
@@ -88,7 +66,6 @@ public class TripRequestService {
         repo.save(req);
     }
 
-    // ---------- UPDATE / PATCH / DELETE ----------
     @Transactional
     public void createTripRequest(
             String email,
@@ -117,181 +94,163 @@ public class TripRequestService {
      * ADMIN → APPROVE
      * ============================================================ */
 
+  @Transactional
+public void approve(Long requestId) {
 
-    @Transactional
-    public void approve(Long requestId) {
+    TripRequest req = repo.findById(requestId)
+            .orElseThrow(() -> new RuntimeException("Request not found"));
 
-        TripRequest req = repo.findById(requestId)
-                .orElseThrow(() -> new RuntimeException("Request not found"));
-
-        if (req.getStatus() != RequestStatus.PENDING) {
-            throw new RuntimeException("Request already processed");
-        }
-
-        switch (req.getRequestType()) {
-
-            case ADD -> {
-                TripDTO dto = fromJson(req.getPayload(), TripDTO.class);
-                validateAddTripPayload(dto);
-                Trip trip = tripService.addTripFromRequest(dto, req.getBus());
-                req.setTrip(trip);
-
-            }
-
-            case UPDATE -> {
-                validateTripReference(req);
-                TripDTO dto = fromJson(req.getPayload(), TripDTO.class);
-                tripService.updateTrip(req.getTrip().getId(), dto);
-            }
-
-            case PATCH -> {
-                validateTripReference(req);
-                Map<String, Object> patch =
-                        fromJson(req.getPayload(), Map.class);
-                tripService.patchTrip(req.getTrip().getId(), patch);
-            }
-case DELETE -> {
-    validateTripReference(req);
-
-    Trip trip = req.getTrip();
-    Long tripId = trip.getId();
-
-    long bookingCount = bookingRepository.countByTrip_Id(tripId);
-    if (bookingCount > 0) {
-        throw new RuntimeException(
-            "Cannot delete trip. Bookings exist: " + bookingCount
-        );
+    if (req.getStatus() != RequestStatus.PENDING) {
+        throw new RuntimeException("Request already processed");
     }
 
-    // 🔥 BREAK FK FIRST
-    req.setTrip(null);
-    repo.save(req);   // flush FK removal
+    switch (req.getRequestType()) {
 
-    // 🔥 NOW SAFE TO DELETE
-    tripService.deleteTrip(tripId);
+        /* ================= ADD ================= */
+        case ADD -> {
+            TripDTO dto = fromJson(req.getPayload(), TripDTO.class);
+            validateAddTripPayload(dto);
+
+            // ✅ Create ONLY Trip
+            Trip trip = tripService.addTripFromRequest(dto, req.getBus());
+            req.setTrip(trip);
+
+            // ✅ Create TripInstance ONLY for ONE_TIME trips
+            if (trip.getTripType() == TripType.ONE_TIME) {
+                tripInstanceService.getOrCreateInstance(
+                        trip,
+                        dto.getTravelDate()
+                );
+            }
+        }
+
+        /* ================= UPDATE ================= */
+        case UPDATE -> {
+            validateTripReference(req);
+            TripDTO dto = fromJson(req.getPayload(), TripDTO.class);
+            tripService.updateTrip(req.getTrip().getId(), dto);
+        }
+
+        /* ================= PATCH ================= */
+        case PATCH -> {
+            validateTripReference(req);
+            Map<String, Object> patch =
+                    fromJson(req.getPayload(), Map.class);
+            tripService.patchTrip(req.getTrip().getId(), patch);
+        }
+
+        /* ================= DELETE ================= */
+        case DELETE -> {
+            validateTripReference(req);
+
+            Trip trip = req.getTrip();
+            Long tripId = trip.getId();
+
+            long bookingCount = bookingRepository.countByTrip_Id(tripId);
+            if (bookingCount > 0) {
+                throw new RuntimeException(
+                        "Cannot delete trip. Bookings exist: " + bookingCount
+                );
+            }
+
+            // 🔥 Break FK first
+            req.setTrip(null);
+            repo.save(req);
+
+            tripService.deleteTrip(tripId);
+        }
+    }
+
+    req.setStatus(RequestStatus.APPROVED);
+    repo.save(req);
 }
-
-
-        }
-
-        req.setStatus(RequestStatus.APPROVED);
-        repo.save(req);
-    }
 
     /* ============================================================
      * ADMIN → DENY
      * ============================================================ */
 
-    @Transactional
-    public void deny(Long requestId, String reason) {
+   @Transactional
+public void deny(Long requestId, String reason) {
 
-        TripRequest req = repo.findById(requestId)
-                .orElseThrow(() -> new RuntimeException("Request not found"));
+    TripRequest req = repo.findById(requestId)
+            .orElseThrow(() -> new RuntimeException("Request not found"));
 
-        if (req.getStatus() != RequestStatus.PENDING) {
-            throw new RuntimeException("Request already processed");
-        }
-
-        req.setStatus(RequestStatus.REJECTED);
-        req.setAdminMessage(
-                reason != null ? reason : "Denied by admin"
-        );
-        repo.save(req);
+    if (req.getStatus() != RequestStatus.PENDING) {
+        throw new RuntimeException("Request already processed");
     }
 
-    /* ============================================================
- * ADMIN → READ OPERATIONS (DTO SAFE)
- * ============================================================ */
-
-@Transactional(readOnly = true)
-public List<TripRequestAdminDTO> getAllTripRequestsForAdmin() {
-    return repo.findAll()
-            .stream()
-            .map(this::toAdminDTO)
-            .toList();
-}
-
-
-
-@Transactional(readOnly = true)
-public List<TripRequestAdminDTO> getPendingForAdmin() {
-    return repo.findByStatus(RequestStatus.PENDING).stream()
-            .map(this::toAdminDTO)
-            .toList();
-}
-
-@Transactional(readOnly = true)
-public List<TripRequestAdminDTO> getByBusForAdmin(Long busId) {
-    return repo.findByBus_Id(busId).stream()
-            .map(this::toAdminDTO)
-            .toList();
-}
-
-@Transactional(readOnly = true)
-public List<TripRequestAdminDTO> getByOwnerForAdmin(Long ownerId) {
-    return repo.findByOwner_Id(ownerId).stream()
-            .map(this::toAdminDTO)
-            .toList();
-}
-
-
-    /* ============================================================
-     * ADMIN DTO MAPPER
-     * ============================================================ */
-
-   private TripRequestAdminDTO toAdminDTO(TripRequest req) {
-
-    TripRequestAdminDTO dto = new TripRequestAdminDTO();
-
-    // ===== REQUEST INFO =====
-    dto.setRequestId(req.getId());
-    dto.setRequestType(req.getRequestType());
-    dto.setStatus(req.getStatus());
-    dto.setCreatedAt(req.getCreatedAt());
-    dto.setUpdatedAt(req.getUpdatedAt());
-    dto.setAdminMessage(req.getAdminMessage());
-
-    // ===== OWNER INFO =====
-    dto.setOwnerId(req.getOwner().getId());
-    dto.setOwnerEmail(req.getOwner().getUser().getEmail());
-    dto.setOwnerName(req.getOwner().getUser().getName());
-
-    // ===== BUS INFO =====
-    dto.setBusId(req.getBus().getId());
-    dto.setBusNo(req.getBus().getBusNo());
-    dto.setBusName(req.getBus().getBusName());
-
-    // ===== TRIP INFO =====
-    dto.setTripId(
-        req.getTrip() != null ? req.getTrip().getId() : null
+    req.setStatus(RequestStatus.REJECTED);
+    req.setAdminMessage(
+            reason != null ? reason : "Denied by admin"
     );
-
-    // ===== CHANGES =====
-    dto.setChanges(buildChanges(req));
-
-    return dto;
+    repo.save(req);
 }
 
 
     /* ============================================================
-     * OLD vs NEW CHANGES (⭐ IMPORTANT)
+     * ADMIN → READ (DTO SAFE)
      * ============================================================ */
 
-private TripSnapshotDTO toSnapshot(Trip trip) {
-        if (trip == null) return null;
-
-        return new TripSnapshotDTO(
-            trip.getId(),
-            trip.getBus().getBusNo(),
-            trip.getBus().getBusName(),
-            trip.getSource(),
-            trip.getDestination(),
-            trip.getTripType().name(),
-            trip.getPrice(),
-            trip.getStatus().name()
-        );
+    @Transactional(readOnly = true)
+    public List<TripRequestAdminDTO> getAllTripRequestsForAdmin() {
+        return repo.findAll().stream()
+                .map(this::toAdminDTO)
+                .toList();
     }
 
+    @Transactional(readOnly = true)
+    public List<TripRequestAdminDTO> getPendingForAdmin() {
+        return repo.findByStatus(RequestStatus.PENDING).stream()
+                .map(this::toAdminDTO)
+                .toList();
+    }
+
+    @Transactional(readOnly = true)
+    public List<TripRequestAdminDTO> getByBusForAdmin(Long busId) {
+        return repo.findByBus_Id(busId).stream()
+                .map(this::toAdminDTO)
+                .toList();
+    }
+
+    @Transactional(readOnly = true)
+    public List<TripRequestAdminDTO> getByOwnerForAdmin(Long ownerId) {
+        return repo.findByOwner_Id(ownerId).stream()
+                .map(this::toAdminDTO)
+                .toList();
+    }
+
+    /* ============================================================
+     * DTO MAPPING
+     * ============================================================ */
+
+    private TripRequestAdminDTO toAdminDTO(TripRequest req) {
+
+        TripRequestAdminDTO dto = new TripRequestAdminDTO();
+
+        dto.setRequestId(req.getId());
+        dto.setRequestType(req.getRequestType());
+        dto.setStatus(req.getStatus());
+        dto.setCreatedAt(req.getCreatedAt());
+        dto.setUpdatedAt(req.getUpdatedAt());
+        dto.setAdminMessage(req.getAdminMessage());
+
+        dto.setOwnerId(req.getOwner().getId());
+        dto.setOwnerEmail(req.getOwner().getUser().getEmail());
+        dto.setOwnerName(req.getOwner().getUser().getName());
+
+        dto.setBusId(req.getBus().getId());
+        dto.setBusNo(req.getBus().getBusNo());
+        dto.setBusName(req.getBus().getBusName());
+
+        dto.setTripId(req.getTrip() != null ? req.getTrip().getId() : null);
+        dto.setChanges(buildChanges(req));
+
+        return dto;
+    }
+
+    /* ============================================================
+     * CHANGE DIFF
+     * ============================================================ */
 
     private Map<String, FieldChangeDTO> buildChanges(TripRequest req) {
 
@@ -301,10 +260,8 @@ private TripSnapshotDTO toSnapshot(Trip trip) {
                 case ADD -> {
                     TripDTO newTrip =
                             mapper.readValue(req.getPayload(), TripDTO.class);
-
                     Map<String, FieldChangeDTO> map = new HashMap<>();
-                    map.put("NEW_TRIP",
-                            new FieldChangeDTO(null, newTrip));
+                    map.put("NEW_TRIP", new FieldChangeDTO(null, newTrip));
                     return map;
                 }
 
@@ -317,7 +274,6 @@ private TripSnapshotDTO toSnapshot(Trip trip) {
                 case PATCH -> {
                     Map<String, Object> patch =
                             mapper.readValue(req.getPayload(), Map.class);
-
                     Map<String, FieldChangeDTO> diff = new HashMap<>();
                     patch.forEach((k, v) -> {
                         Object oldVal = getFieldValue(req.getTrip(), k);
@@ -327,17 +283,16 @@ private TripSnapshotDTO toSnapshot(Trip trip) {
                 }
 
                 case DELETE -> {
-    Map<String, FieldChangeDTO> map = new HashMap<>();
-    map.put(
-        "DELETE_TRIP",
-        new FieldChangeDTO(
-            toSnapshot(req.getTrip()), // ✅ SAFE DTO
-            null
-        )
-    );
-    return map;
-}
-
+                    Map<String, FieldChangeDTO> map = new HashMap<>();
+                    map.put(
+                            "DELETE_TRIP",
+                            new FieldChangeDTO(
+                                    toSnapshot(req.getTrip()),
+                                    null
+                            )
+                    );
+                    return map;
+                }
             }
         } catch (Exception e) {
             throw new RuntimeException("Failed to build changes", e);
@@ -349,6 +304,20 @@ private TripSnapshotDTO toSnapshot(Trip trip) {
     /* ============================================================
      * HELPERS
      * ============================================================ */
+
+    private TripSnapshotDTO toSnapshot(Trip trip) {
+        if (trip == null) return null;
+        return new TripSnapshotDTO(
+                trip.getId(),
+                trip.getBus().getBusNo(),
+                trip.getBus().getBusName(),
+                trip.getSource(),
+                trip.getDestination(),
+                trip.getTripType().name(),
+                trip.getPrice(),
+                trip.getStatus().name()
+        );
+    }
 
     private void validateTripReference(TripRequest req) {
         if (req.getTrip() == null) {

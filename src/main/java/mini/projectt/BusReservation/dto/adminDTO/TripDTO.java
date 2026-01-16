@@ -26,6 +26,9 @@ public class TripDTO {
 
     private LocalDate travelDate; // required only for ONE_TIME
 
+    private LocalDate startDate;
+    private LocalDate endDate;
+
     @NotNull(message = "Departure time is required")
     private LocalTime departureTime;
 
@@ -57,8 +60,18 @@ Integer unlockHoursBeforeDeparture;
     public String getDestination() { return destination; }
     public void setDestination(String destination) { this.destination = destination; }
 
-    public LocalDate getTravelDate() { return travelDate; }
+    public LocalDate getstartDate() { return startDate; }
+    public void setstartDate(LocalDate startDate) { this.startDate = startDate; }
+
+     public LocalDate getendDate() { return endDate; }
+    public void setendtDate(LocalDate endDate) { this.endDate = endDate; }
+
+
+
+     public LocalDate getTravelDate() { return travelDate; }
     public void setTravelDate(LocalDate travelDate) { this.travelDate = travelDate; }
+
+
 
     public LocalTime getDepartureTime() { return departureTime; }
     public void setDepartureTime(LocalTime departureTime) { this.departureTime = departureTime; }

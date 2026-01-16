@@ -2,15 +2,16 @@ package mini.projectt.BusReservation.service.ownerService;
 
 import jakarta.transaction.Transactional;
 import mini.projectt.BusReservation.dto.adminDTO.TripDTO;
-import mini.projectt.BusReservation.enums.SeatStatus;
+import mini.projectt.BusReservation.enums.BusStatus;
+import mini.projectt.BusReservation.enums.OwnerStatus;
 import mini.projectt.BusReservation.enums.TripType;
+import mini.projectt.BusReservation.model.booking.Bookings;
 import mini.projectt.BusReservation.model.bus.Bus;
-import mini.projectt.BusReservation.model.bus.BusSeat;
 import mini.projectt.BusReservation.model.trip.Trip;
-import mini.projectt.BusReservation.model.trip.TripSeat;
-import mini.projectt.BusReservation.repository.BusSeatRepository;
+import mini.projectt.BusReservation.model.trip.TripInstance;
+import mini.projectt.BusReservation.repository.BookingRepository;
 import mini.projectt.BusReservation.repository.TripRepository;
-import mini.projectt.BusReservation.repository.TripSeatRepository;
+import mini.projectt.BusReservation.repository.ownerRepository.TripInstanceRepository;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -19,6 +20,7 @@ import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 
 @Service
 public class TripService {
@@ -27,27 +29,33 @@ public class TripService {
     private TripRepository tripRepository;
 
     @Autowired
-    private TripSeatRepository tripSeatRepository;
-
-    @Autowired
-    private BusSeatRepository busSeatRepository;
-
-    @Autowired
     private BusService busService;
 
+    @Autowired
+        private TripInstanceService tripInstanceService;
+
+        @Autowired
+        private TripInstanceRepository tripInstanceRepository;
+
+        @Autowired
+        private BookingRepository bookingRepository;
+
+
     /* =================== ADD TRIP =================== */
-   @Transactional
-public Trip addTrip(TripDTO dto) {
+    @Transactional
+    public Trip addTrip(TripDTO dto) {
 
-    Bus bus = busService.getBusByIdentifier(dto.getBusNo(), dto.getBusName());
-    if (bus == null) {
-        throw new RuntimeException("Bus not found");
+        Bus bus = busService.getBusByIdentifier(
+                dto.getBusNo(),
+                dto.getBusName()
+        );
+
+        if (bus == null) {
+            throw new RuntimeException("Bus not found");
+        }
+
+        return createTrip(dto, bus);
     }
-
-    return createTripAndSeats(dto, bus);
-}
-
-
 
     /* =================== DELETE TRIP =================== */
     @Transactional
@@ -55,10 +63,7 @@ public Trip addTrip(TripDTO dto) {
 
         Trip trip = getTripById(tripId);
 
-        // delete seats first (important if cascade is not used)
-        tripSeatRepository.deleteAllByTrip_Id(tripId);
-
-        // delete trip
+        // ❗ Seats & instances are handled elsewhere
         tripRepository.delete(trip);
     }
 
@@ -67,19 +72,29 @@ public Trip addTrip(TripDTO dto) {
     public Trip updateTrip(Long id, TripDTO dto) {
 
         Trip trip = tripRepository.findById(id)
-                .orElseThrow(() -> new RuntimeException("❌ Trip not found with id " + id));
+                .orElseThrow(() ->
+                        new RuntimeException("❌ Trip not found with id " + id)
+                );
 
         trip.setSource(dto.getSource());
         trip.setDestination(dto.getDestination());
         trip.setDepartureTime(dto.getDepartureTime());
         trip.setArrivalTime(dto.getArrivalTime());
-        trip.setTravelDate(dto.getTravelDate());
         trip.setPrice(dto.getPrice());
         trip.setTripType(dto.getTripType());
 
+        if (dto.getTripType() == TripType.ONE_TIME) {
+            trip.setTravelDate(dto.getTravelDate());
+        } else {
+            trip.setTravelDate(null);
+        }
+
         if (dto.getBusNo() != null || dto.getBusName() != null) {
             trip.setBus(
-                    busService.getBusByIdentifier(dto.getBusNo(), dto.getBusName())
+                    busService.getBusByIdentifier(
+                            dto.getBusNo(),
+                            dto.getBusName()
+                    )
             );
         }
 
@@ -95,32 +110,48 @@ public Trip addTrip(TripDTO dto) {
 
         updates.forEach((key, value) -> {
             switch (key) {
+
                 case "busNo" ->
-                        trip.setBus(busService.getBusByIdentifier(value.toString(), null));
+                        trip.setBus(
+                                busService.getBusByIdentifier(value.toString(), null)
+                        );
+
                 case "busName" ->
-                        trip.setBus(busService.getBusByIdentifier(null, value.toString()));
+                        trip.setBus(
+                                busService.getBusByIdentifier(null, value.toString())
+                        );
+
                 case "source" ->
                         trip.setSource(value.toString());
+
                 case "destination" ->
                         trip.setDestination(value.toString());
+
                 case "travelDate" ->
                         trip.setTravelDate(LocalDate.parse(value.toString()));
+
                 case "departureTime" ->
-                        trip.setDepartureTime(java.time.LocalTime.parse(value.toString()));
+                        trip.setDepartureTime(
+                                java.time.LocalTime.parse(value.toString())
+                        );
+
                 case "arrivalTime" ->
-                        trip.setArrivalTime(java.time.LocalTime.parse(value.toString()));
+                        trip.setArrivalTime(
+                                java.time.LocalTime.parse(value.toString())
+                        );
+
                 case "price" ->
                         trip.setPrice(Double.parseDouble(value.toString()));
+
                 case "tripType" ->
-                        trip.setTripType(TripType.valueOf(value.toString()));
+                        trip.setTripType(
+                                TripType.valueOf(value.toString())
+                        );
+
                 default ->
                         throw new RuntimeException("❌ Invalid field: " + key);
             }
         });
-
-        if (trip.getAvailableSeats() > trip.getBus().getTotalSeats()) {
-            throw new RuntimeException("❌ Available seats cannot exceed bus total seats");
-        }
 
         return tripRepository.save(trip);
     }
@@ -133,13 +164,19 @@ public Trip addTrip(TripDTO dto) {
 
     public Trip getTripById(Long id) {
         return tripRepository.findById(id)
-                .orElseThrow(() -> new RuntimeException("❌ Trip not found with id " + id));
+                .orElseThrow(() ->
+                        new RuntimeException("❌ Trip not found with id " + id)
+                );
     }
 
     public List<Trip> getTripsByBus(Long busId) {
         return tripRepository.findByBus_Id(busId);
     }
 
+    /**
+     * DAILY trips → always included
+     * ONE_TIME trips → only for given date
+     */
     public List<Trip> getTripsForDate(LocalDate date) {
 
         List<Trip> dailyTrips =
@@ -157,23 +194,59 @@ public Trip addTrip(TripDTO dto) {
         return result;
     }
 
+    /* =================== ADMIN REQUEST FLOW =================== */
 
-   @Transactional
-public Trip addTripFromRequest(TripDTO dto, Bus bus) {
+    @Transactional
+    public Trip addTripFromRequest(TripDTO dto, Bus bus) {
 
-    if (bus == null) {
-        throw new RuntimeException("Bus not attached to request");
+        if (bus == null) {
+            throw new RuntimeException("Bus not attached to request");
+        }
+
+        return createTrip(dto, bus);
     }
 
-    return createTripAndSeats(dto, bus);
+    /* =================== INTERNAL HELPER =================== */
+
+ @Transactional
+public Bookings createBooking(
+        Bookings booking,
+        LocalDate travelDate
+) {
+
+    Trip trip = booking.getTrip();
+    Bus bus = trip.getBus();
+
+    // OWNER & BUS CHECK
+    if (bus.getOwner().getStatus() != OwnerStatus.ACTIVE) {
+        throw new RuntimeException("Owner restricted");
+    }
+
+    if (bus.getStatus() != BusStatus.ACTIVE) {
+        throw new RuntimeException("Bus inactive");
+    }
+
+    // 🔑 INSTANCE BASED AVAILABILITY
+    TripInstance instance =
+            tripInstanceService.getOrCreateInstance(trip, travelDate);
+
+    if (instance.getRemainingSeats() <= 0) {
+        throw new RuntimeException("No seats available");
+    }
+
+    booking.setBookingCode(
+            UUID.randomUUID().toString().substring(0, 8).toUpperCase()
+    );
+    booking.setStatus("BOOKED");
+
+    instance.setRemainingSeats(instance.getRemainingSeats() - 1);
+
+    tripInstanceRepository.save(instance);
+    return bookingRepository.save(booking);
 }
 
-@Transactional
-private Trip createTripAndSeats(TripDTO dto, Bus bus) {
 
-    if (bus == null) {
-        throw new RuntimeException("Bus not found");
-    }
+private Trip createTrip(TripDTO dto, Bus bus) {
 
     Trip trip = new Trip();
     trip.setBus(bus);
@@ -182,45 +255,19 @@ private Trip createTripAndSeats(TripDTO dto, Bus bus) {
     trip.setDepartureTime(dto.getDepartureTime());
     trip.setArrivalTime(dto.getArrivalTime());
     trip.setPrice(dto.getPrice());
-    trip.setAvailableSeats(bus.getTotalSeats());
-    trip.setRemainingSeats(bus.getTotalSeats());
+    trip.setTripType(dto.getTripType());
 
-    if (dto.getTripType() == TripType.DAILY) {
-        trip.setTripType(TripType.DAILY);
-        trip.setTravelDate(null);
-    } else {
-        trip.setTripType(TripType.ONE_TIME);
+    if (dto.getTripType() == TripType.ONE_TIME) {
         trip.setTravelDate(dto.getTravelDate());
+        trip.setStartDate(null);
+        trip.setEndDate(null);
+    } else {
+        trip.setTravelDate(null);
+        trip.setStartDate(dto.getstartDate());
+        trip.setEndDate(dto.getendDate());
     }
 
-    Trip savedTrip = tripRepository.save(trip);
-
-    // 🔥 Generate trip seats
-    List<BusSeat> busSeats = busSeatRepository.findByBus_Id(bus.getId());
-    if (busSeats.isEmpty()) {
-        throw new RuntimeException("No seats found for bus " + bus.getId());
-    }
-
-    List<TripSeat> tripSeats = new ArrayList<>();
-
-    for (BusSeat busSeat : busSeats) {
-        TripSeat ts = new TripSeat();
-        ts.setTrip(savedTrip);
-        ts.setBus(bus);
-        ts.setBusSeat(busSeat);
-        ts.setSeatNumber(busSeat.getSeatNumber());
-        ts.setSeatPosition(busSeat.getSeatPosition());
-        ts.setSeatType(busSeat.getSeatType());
-        ts.setSeatLevel(busSeat.getSeatLevel());
-        ts.setSeatRow(busSeat.getSeatRow());
-        ts.setSeatBatch(busSeat.getSeatBatch());
-        ts.setStatus(SeatStatus.AVAILABLE);
-        tripSeats.add(ts);
-    }
-
-    tripSeatRepository.saveAll(tripSeats);
-
-    return savedTrip;
+    return tripRepository.save(trip);
 }
 
 
