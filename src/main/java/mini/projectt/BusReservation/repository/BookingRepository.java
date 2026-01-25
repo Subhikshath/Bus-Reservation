@@ -51,6 +51,13 @@ public interface BookingRepository extends JpaRepository<Bookings, Long> {
             String seatNumber
     );
 
+     Optional<Bookings> findByBookingCodeAndSeatNumber(
+            String bookingCode,
+            String seatNumber
+    );
+
+     
+
     List<Bookings> findByStatus(String status);
 
     /* ================= USER ================= */
@@ -467,6 +474,8 @@ long countTripsFromDate(
 """)
 List<UserTripDTO> findVisibleTrips(@Param("userId") Long userId);
 
+
+Optional<Bookings> findFirstByBookingCode(String bookingCode);
 
 
 

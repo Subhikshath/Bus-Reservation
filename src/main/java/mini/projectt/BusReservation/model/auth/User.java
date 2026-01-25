@@ -21,12 +21,9 @@ public class User {
 
     @NotBlank(message = "Email is required")
     @Email(message = "Invalid email format")
-    @Pattern(
-        regexp = "^[a-z0-9._%+-]+@gmail\\.com$",
-        message = "Please enter a valid Gmail address (only lowercase allowed)"
-    )
-    @Column(unique = true, nullable = false)
-    private String email;
+@Column(unique = true, nullable = false)
+private String email;
+
 
     @NotBlank(message = "Password is required")
     @JsonIgnore // ✅ NEVER expose password

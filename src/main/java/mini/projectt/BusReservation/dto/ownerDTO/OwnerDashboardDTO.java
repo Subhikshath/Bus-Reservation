@@ -18,4 +18,5 @@ public class OwnerDashboardDTO {
     private String gstNumber;
     private boolean active;
     private long totalBuses;
+    
 }

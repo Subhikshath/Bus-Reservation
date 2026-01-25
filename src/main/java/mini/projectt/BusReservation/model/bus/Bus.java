@@ -9,6 +9,7 @@ import mini.projectt.BusReservation.model.owner.Owner;
 import mini.projectt.BusReservation.model.trip.Trip;
 import mini.projectt.BusReservation.enums.BusStatus;
 
+import java.util.ArrayList;
 import java.util.List;
 
 @Data
@@ -80,5 +81,13 @@ public class Bus {
     @Enumerated(EnumType.STRING)
 @Column(nullable = false)
 private BusStatus status = BusStatus.ACTIVE;
+
+@OneToMany(
+    mappedBy = "bus",
+    cascade = CascadeType.ALL,
+    orphanRemoval = true
+)
+private List<BusImage> images = new ArrayList<>();
+
 
 }

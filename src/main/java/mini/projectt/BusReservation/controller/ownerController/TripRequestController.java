@@ -42,9 +42,10 @@ public class TripRequestController {
      * ============================================================ */
 
     // ---------- ADD ----------
+      // ✅ ADD TRIP REQUEST (OWNER)
     @PreAuthorize("hasAuthority('ROLE_OWNER')")
     @PostMapping("/add/{busId}")
-    public ResponseEntity<?> requestAddTrip(
+    public ResponseEntity<String> requestAddTrip(
             @PathVariable Long busId,
             @Valid @RequestBody TripDTO dto,
             Authentication auth) {

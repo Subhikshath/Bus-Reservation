@@ -17,56 +17,69 @@ import java.io.IOException;
 @Component
 public class JwtFilter extends OncePerRequestFilter {
 
-	@Autowired
-	private CustomUserDetailsService customUserDetailsService;
+    @Autowired
+    private CustomUserDetailsService customUserDetailsService;
 
-	@Autowired
-	private JwtUtil jwtUtil;
+    @Autowired
+    private JwtUtil jwtUtil;
 
-	@Override
-	protected void doFilterInternal(HttpServletRequest request,
-									HttpServletResponse response,
-									FilterChain filterChain) throws ServletException, IOException {
+    @Override
+    protected void doFilterInternal(
+            HttpServletRequest request,
+            HttpServletResponse response,
+            FilterChain filterChain
+    ) throws ServletException, IOException {
 
-		String authHeader = request.getHeader("Authorization");
+        String path = request.getServletPath();
 
-		if (authHeader != null && authHeader.startsWith("Bearer ")) {
-			String token = authHeader.substring(7);
+        // 🔥🔥🔥 IMPORTANT FIX — SKIP AUTH ENDPOINTS 🔥🔥🔥
+        if (path.startsWith("/auth")) {
+            filterChain.doFilter(request, response);
+            return;
+        }
 
-			try {
-				String email = jwtUtil.extractEmail(token);
+        String authHeader = request.getHeader("Authorization");
 
-				if (email != null && SecurityContextHolder.getContext().getAuthentication() == null) {
-					UserDetails userDetails = customUserDetailsService.loadUserByUsername(email);
+        if (authHeader != null && authHeader.startsWith("Bearer ")) {
+            String token = authHeader.substring(7);
 
-					// ✅ Validate token properly
-					if (jwtUtil.validateToken(token, userDetails.getUsername())) {
+            try {
+                String email = jwtUtil.extractEmail(token);
 
-						UsernamePasswordAuthenticationToken authToken =
-								new UsernamePasswordAuthenticationToken(
-										userDetails,
-										null,
-										userDetails.getAuthorities()
-								);
+                if (email != null &&
+                        SecurityContextHolder.getContext().getAuthentication() == null) {
 
-						// ✅ Attach authentication to security context
-						SecurityContextHolder.getContext().setAuthentication(authToken);
+                    UserDetails userDetails =
+                            customUserDetailsService.loadUserByUsername(email);
 
-						System.out.println("✅ Authenticated " + email + " with roles: " + userDetails.getAuthorities());
-					} else {
-						System.out.println("❌ Token validation failed for " + email);
-					}
-				}
+                    if (jwtUtil.validateToken(token, userDetails.getUsername())) {
 
-			} catch (Exception e) {
-				System.out.println("❌ JWT validation failed: " + e.getMessage());
-				response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
-				response.getWriter().write("Invalid or expired token");
-				return; // 🚨 Stop request processing if token is invalid
-			}
-		}
+                        UsernamePasswordAuthenticationToken authToken =
+                                new UsernamePasswordAuthenticationToken(
+                                        userDetails,
+                                        null,
+                                        userDetails.getAuthorities()
+                                );
 
-		// ✅ Continue with filter chain
-		filterChain.doFilter(request, response);
-	}
+                        SecurityContextHolder
+                                .getContext()
+                                .setAuthentication(authToken);
+
+                        System.out.println(
+                                "✅ Authenticated " + email +
+                                " with roles: " + userDetails.getAuthorities()
+                        );
+                    }
+                }
+
+            } catch (Exception e) {
+                System.out.println("❌ JWT validation failed: " + e.getMessage());
+                response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
+                response.getWriter().write("Invalid or expired token");
+                return;
+            }
+        }
+
+        filterChain.doFilter(request, response);
+    }
 }

@@ -62,45 +62,48 @@ public class TripInstanceService {
      * 🔥 Generates seats for a specific TripInstance
      * Uses BusSeat as template
      */
-    private void generateSeatsForInstance(TripInstance instance) {
+   private void generateSeatsForInstance(TripInstance instance) {
 
-        List<BusSeat> busSeats =
-                busSeatRepo.findByBus_Id(
-                        instance.getTrip().getBus().getId()
-                );
-
-        if (busSeats.isEmpty()) {
-            throw new RuntimeException(
-                    "No bus seats found for bus " +
+    List<BusSeat> busSeats =
+            busSeatRepo.findByBus_Id(
                     instance.getTrip().getBus().getId()
             );
-        }
 
-        List<TripSeat> seats = busSeats.stream().map(busSeat -> {
-
-            TripSeat ts = new TripSeat();
-
-            // 🔗 REQUIRED (fixes your error)
-            ts.setTripInstance(instance);
-            ts.setBusSeat(busSeat);
-
-            // 🔢 Seat identity
-            ts.setSeatNumber(busSeat.getSeatNumber());
-            ts.setSeatType(busSeat.getSeatType());
-            ts.setSeatRow(busSeat.getSeatRow());
-            ts.setSeatLevel(busSeat.getSeatLevel());
-            ts.setSeatPosition(busSeat.getSeatPosition());
-            ts.setSeatBatch(busSeat.getSeatBatch());
-
-            // 🔐 Seat state
-            ts.setStatus(SeatStatus.AVAILABLE);
-
-            return ts;
-        }).toList();
-
-        tripSeatRepo.saveAll(seats);
-
-        // 🔗 Maintain bidirectional consistency
-        instance.getSeats().addAll(seats);
+    if (busSeats.isEmpty()) {
+        throw new RuntimeException(
+                "No bus seats found for bus " +
+                instance.getTrip().getBus().getId()
+        );
     }
+
+    List<TripSeat> seats = busSeats.stream().map(busSeat -> {
+
+        TripSeat ts = new TripSeat();
+
+        // 🔗 REQUIRED RELATIONS
+        ts.setTripInstance(instance);
+        ts.setTrip(instance.getTrip());
+        ts.setBus(instance.getTrip().getBus()); // 🔥 THIS FIXES YOUR ERROR
+        ts.setBusSeat(busSeat);
+
+        // 🔢 Seat identity
+        ts.setSeatNumber(busSeat.getSeatNumber());
+        ts.setSeatType(busSeat.getSeatType());
+        ts.setSeatRow(busSeat.getSeatRow());
+        ts.setSeatLevel(busSeat.getSeatLevel());
+        ts.setSeatPosition(busSeat.getSeatPosition());
+        ts.setSeatBatch(busSeat.getSeatBatch());
+
+        // 🔐 Seat state
+        ts.setStatus(SeatStatus.AVAILABLE);
+
+        return ts;
+    }).toList();
+
+    tripSeatRepo.saveAll(seats);
+
+    // Keep bidirectional relation consistent
+    instance.getSeats().addAll(seats);
+}
+
 }

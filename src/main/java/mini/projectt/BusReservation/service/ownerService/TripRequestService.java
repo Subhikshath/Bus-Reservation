@@ -56,6 +56,11 @@ public class TripRequestService {
         Bus bus = busRepository.findById(busId)
                 .orElseThrow(() -> new RuntimeException("Bus not found"));
 
+        // 🔒 ownership check
+        if (!bus.getOwner().getId().equals(owner.getId())) {
+            throw new RuntimeException("Unauthorized bus access");
+        }
+
         TripRequest req = new TripRequest();
         req.setOwner(owner);
         req.setBus(bus);
@@ -79,6 +84,11 @@ public class TripRequestService {
         Trip trip = tripRepository.findById(tripId)
                 .orElseThrow(() -> new RuntimeException("Trip not found"));
 
+        // 🔒 ownership check
+        if (!trip.getBus().getOwner().getId().equals(owner.getId())) {
+            throw new RuntimeException("Unauthorized trip access");
+        }
+
         TripRequest req = new TripRequest();
         req.setOwner(owner);
         req.setTrip(trip);
@@ -94,101 +104,105 @@ public class TripRequestService {
      * ADMIN → APPROVE
      * ============================================================ */
 
-  @Transactional
-public void approve(Long requestId) {
+    @Transactional
+    public void approve(Long requestId) {
 
-    TripRequest req = repo.findById(requestId)
-            .orElseThrow(() -> new RuntimeException("Request not found"));
+        TripRequest req = repo.findById(requestId)
+                .orElseThrow(() -> new RuntimeException("Trip request not found"));
 
-    if (req.getStatus() != RequestStatus.PENDING) {
-        throw new RuntimeException("Request already processed");
-    }
+        if (req.getStatus() != RequestStatus.PENDING) {
+            throw new RuntimeException("Trip request already processed");
+        }
 
-    switch (req.getRequestType()) {
+        switch (req.getRequestType()) {
 
-        /* ================= ADD ================= */
-        case ADD -> {
-            TripDTO dto = fromJson(req.getPayload(), TripDTO.class);
-            validateAddTripPayload(dto);
+            /* ================= ADD ================= */
+            case ADD -> {
 
-            // ✅ Create ONLY Trip
-            Trip trip = tripService.addTripFromRequest(dto, req.getBus());
-            req.setTrip(trip);
+                TripDTO dto = fromJson(req.getPayload(), TripDTO.class);
+                validateAddTripPayload(dto);
 
-            // ✅ Create TripInstance ONLY for ONE_TIME trips
-            if (trip.getTripType() == TripType.ONE_TIME) {
-                tripInstanceService.getOrCreateInstance(
-                        trip,
-                        dto.getTravelDate()
-                );
+                // 🔥 CREATE TRIP WITH REQUIRED SEAT COUNTS
+                Trip trip = tripService.addTripFromRequest(dto, req.getBus());
+                req.setTrip(trip);
+
+                // 🔥 Create TripInstance ONLY for ONE_TIME
+                if (trip.getTripType() == TripType.ONE_TIME) {
+                    tripInstanceService.getOrCreateInstance(
+                            trip,
+                            dto.getTravelDate()
+                    );
+                }
+            }
+
+            /* ================= UPDATE ================= */
+            case UPDATE -> {
+                validateTripReference(req);
+                TripDTO dto = fromJson(req.getPayload(), TripDTO.class);
+                tripService.updateTrip(req.getTrip().getId(), dto);
+            }
+
+            /* ================= PATCH ================= */
+            case PATCH -> {
+                validateTripReference(req);
+
+                @SuppressWarnings("unchecked")
+                Map<String, Object> patch =
+                        fromJson(req.getPayload(), Map.class);
+
+                tripService.patchTrip(req.getTrip().getId(), patch);
+            }
+
+            /* ================= DELETE ================= */
+            case DELETE -> {
+                validateTripReference(req);
+
+                Trip trip = req.getTrip();
+                long bookingCount =
+                        bookingRepository.countByTrip_Id(trip.getId());
+
+                if (bookingCount > 0) {
+                    throw new RuntimeException(
+                            "Cannot delete trip. Active bookings exist: " + bookingCount
+                    );
+                }
+
+                req.setTrip(null);
+                repo.save(req);
+
+                tripService.deleteTrip(trip.getId());
             }
         }
 
-        /* ================= UPDATE ================= */
-        case UPDATE -> {
-            validateTripReference(req);
-            TripDTO dto = fromJson(req.getPayload(), TripDTO.class);
-            tripService.updateTrip(req.getTrip().getId(), dto);
-        }
-
-        /* ================= PATCH ================= */
-        case PATCH -> {
-            validateTripReference(req);
-            Map<String, Object> patch =
-                    fromJson(req.getPayload(), Map.class);
-            tripService.patchTrip(req.getTrip().getId(), patch);
-        }
-
-        /* ================= DELETE ================= */
-        case DELETE -> {
-            validateTripReference(req);
-
-            Trip trip = req.getTrip();
-            Long tripId = trip.getId();
-
-            long bookingCount = bookingRepository.countByTrip_Id(tripId);
-            if (bookingCount > 0) {
-                throw new RuntimeException(
-                        "Cannot delete trip. Bookings exist: " + bookingCount
-                );
-            }
-
-            // 🔥 Break FK first
-            req.setTrip(null);
-            repo.save(req);
-
-            tripService.deleteTrip(tripId);
-        }
+        req.setStatus(RequestStatus.APPROVED);
+        req.setAdminMessage("Request approved successfully");
+        repo.save(req);
     }
-
-    req.setStatus(RequestStatus.APPROVED);
-    repo.save(req);
-}
 
     /* ============================================================
      * ADMIN → DENY
      * ============================================================ */
 
-   @Transactional
-public void deny(Long requestId, String reason) {
+    @Transactional
+    public void deny(Long requestId, String reason) {
 
-    TripRequest req = repo.findById(requestId)
-            .orElseThrow(() -> new RuntimeException("Request not found"));
+        TripRequest req = repo.findById(requestId)
+                .orElseThrow(() -> new RuntimeException("Request not found"));
 
-    if (req.getStatus() != RequestStatus.PENDING) {
-        throw new RuntimeException("Request already processed");
+        if (req.getStatus() != RequestStatus.PENDING) {
+            throw new RuntimeException("Request already processed");
+        }
+
+        req.setStatus(RequestStatus.REJECTED);
+        req.setAdminMessage(
+                reason != null ? reason : "Denied by admin"
+        );
+
+        repo.save(req);
     }
 
-    req.setStatus(RequestStatus.REJECTED);
-    req.setAdminMessage(
-            reason != null ? reason : "Denied by admin"
-    );
-    repo.save(req);
-}
-
-
     /* ============================================================
-     * ADMIN → READ (DTO SAFE)
+     * ADMIN → READ
      * ============================================================ */
 
     @Transactional(readOnly = true)
@@ -220,7 +234,7 @@ public void deny(Long requestId, String reason) {
     }
 
     /* ============================================================
-     * DTO MAPPING
+     * DTO MAPPING & HELPERS
      * ============================================================ */
 
     private TripRequestAdminDTO toAdminDTO(TripRequest req) {
@@ -247,10 +261,6 @@ public void deny(Long requestId, String reason) {
 
         return dto;
     }
-
-    /* ============================================================
-     * CHANGE DIFF
-     * ============================================================ */
 
     private Map<String, FieldChangeDTO> buildChanges(TripRequest req) {
 
@@ -300,10 +310,6 @@ public void deny(Long requestId, String reason) {
 
         return Map.of();
     }
-
-    /* ============================================================
-     * HELPERS
-     * ============================================================ */
 
     private TripSnapshotDTO toSnapshot(Trip trip) {
         if (trip == null) return null;
@@ -364,5 +370,12 @@ public void deny(Long requestId, String reason) {
 
         if (dto.getPrice() <= 0)
             throw new RuntimeException("Price must be greater than zero");
+
+        if (dto.getTripType() == TripType.ONE_TIME && dto.getTravelDate() == null)
+            throw new RuntimeException("Travel date required for ONE_TIME trip");
+
+        if (dto.getTripType() == TripType.DAILY &&
+                (dto.getstartDate() == null || dto.getendDate() == null))
+            throw new RuntimeException("Start & end date required for DAILY trip");
     }
 }

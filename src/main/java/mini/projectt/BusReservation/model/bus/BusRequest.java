@@ -48,6 +48,12 @@ public class BusRequest  extends BaseAuditEntity {
 private List<String> genderRestrictedSeats;
 
 
+@OneToMany(mappedBy = "busRequest", cascade = CascadeType.ALL)
+private List<BusRequestImage> images;
+
+@OneToMany(mappedBy = "busRequest", cascade = CascadeType.ALL)
+private List<BusRequestDocument> documents;
+
     /* ================= FEATURES (TEMP STORAGE) ================= */
 
     // Features

@@ -38,9 +38,6 @@ public class Trip extends BaseAuditEntity {
     @JsonIgnore
     private List<Bookings> bookings = new ArrayList<>();
 
-    /**
-     * ONE trip → MANY date-based instances
-     */
     @OneToMany(
             mappedBy = "trip",
             fetch = FetchType.LAZY,
@@ -60,21 +57,14 @@ public class Trip extends BaseAuditEntity {
 
     /* ================= DATE HANDLING ================= */
 
-    /**
-     * ONE_TIME trip → travelDate is used
-     * DAILY trip   → travelDate MUST be NULL
-     */
     @Column(nullable = true)
-    private LocalDate travelDate;
-
-    /**
-     * DAILY trip only
-     */
-    @Column(nullable = true)
-    private LocalDate startDate;
+    private LocalDate travelDate;   // ONE_TIME only
 
     @Column(nullable = true)
-    private LocalDate endDate;
+    private LocalDate startDate;    // DAILY only
+
+    @Column(nullable = true)
+    private LocalDate endDate;      // DAILY only
 
     /* ================= TIME ================= */
 
@@ -88,6 +78,14 @@ public class Trip extends BaseAuditEntity {
 
     @Column(nullable = false)
     private double price;
+
+    /* ================= SEATS (🔥 REQUIRED) ================= */
+
+    @Column(name = "available_seats", nullable = false)
+    private int availableSeats;
+
+    @Column(name = "remaining_seats", nullable = false)
+    private int remainingSeats;
 
     /* ================= TYPE & STATUS ================= */
 
@@ -113,7 +111,6 @@ public class Trip extends BaseAuditEntity {
                 );
             }
 
-            // Clear DAILY fields
             startDate = null;
             endDate = null;
         }
@@ -132,16 +129,12 @@ public class Trip extends BaseAuditEntity {
                 );
             }
 
-            // Clear ONE_TIME field
             travelDate = null;
         }
     }
 
-    /* ================= SEAT HELPERS (SAFE) ================= */
+    /* ================= SAFE HELPERS ================= */
 
-    /**
-     * ✅ Get TripInstance for a specific date
-     */
     @JsonIgnore
     public TripInstance getInstanceByDate(LocalDate date) {
         if (date == null || instances == null) return null;
@@ -152,18 +145,12 @@ public class Trip extends BaseAuditEntity {
                 .orElse(null);
     }
 
-    /**
-     * ✅ SAFE helper (used by services)
-     */
     @JsonIgnore
     public int getAvailableSeats(LocalDate date) {
         TripInstance instance = getInstanceByDate(date);
         return instance != null ? instance.getAvailableSeats() : 0;
     }
 
-    /**
-     * ✅ SAFE helper (used by services)
-     */
     @JsonIgnore
     public int getRemainingSeats(LocalDate date) {
         TripInstance instance = getInstanceByDate(date);

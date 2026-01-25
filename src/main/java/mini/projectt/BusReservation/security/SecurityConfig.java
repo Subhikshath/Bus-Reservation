@@ -56,7 +56,12 @@ public class SecurityConfig {
     public SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
         http.csrf(csrf -> csrf.disable())
                 .authorizeHttpRequests(auth -> auth
-                        .requestMatchers("/auth/login", "/auth/register").permitAll()
+                        .requestMatchers(
+            "/auth/login",
+            "/auth/register",
+            "/auth/send-otp",      // ✅ ADD THIS
+            "/auth/verify-otp"     // ✅ ADD THIS
+        ).permitAll()
                         .requestMatchers("/api/trips","/api/trips/**").permitAll() // ✅ Public access for trips
                         .requestMatchers("/api/user/**").hasAuthority("ROLE_USER")
                         .requestMatchers("/auth/register-admin").hasAuthority("ROLE_ADMIN")

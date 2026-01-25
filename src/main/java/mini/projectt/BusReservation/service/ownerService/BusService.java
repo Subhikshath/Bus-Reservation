@@ -2,16 +2,24 @@ package mini.projectt.BusReservation.service.ownerService;
 
 // import jakarta.transaction.Transactional;
 import mini.projectt.BusReservation.model.enums.RequestStatus;
+
+import mini.projectt.BusReservation.dto.ownerDTO.BusImageDTO;
+
+import mini.projectt.BusReservation.dto.ownerDTO.BusDocumentDTO;
 import mini.projectt.BusReservation.dto.ownerDTO.BusFullResponseDTO;
 import mini.projectt.BusReservation.dto.ownerDTO.BusRequestDTO;
 import mini.projectt.BusReservation.dto.ownerDTO.BusRequestResponseDTO;
 import mini.projectt.BusReservation.dto.ownerDTO.BusUpdateRequestDTO;
+import mini.projectt.BusReservation.enums.BusStatus;
 import mini.projectt.BusReservation.enums.TripType;
 import mini.projectt.BusReservation.model.auth.User;
 import mini.projectt.BusReservation.model.bus.Bus;
 import mini.projectt.BusReservation.model.bus.BusCompliance;
 import mini.projectt.BusReservation.model.bus.BusFeature;
+import mini.projectt.BusReservation.model.bus.BusImage;
 import mini.projectt.BusReservation.model.bus.BusRequest;
+import mini.projectt.BusReservation.model.bus.BusRequestDocument;
+import mini.projectt.BusReservation.model.bus.BusRequestImage;
 import mini.projectt.BusReservation.model.bus.BusSeat;
 import mini.projectt.BusReservation.model.bus.BusUpdateRequest;
 import mini.projectt.BusReservation.model.owner.Owner;
@@ -21,9 +29,10 @@ import mini.projectt.BusReservation.repository.ownerRepository.BusComplianceRepo
 import mini.projectt.BusReservation.repository.ownerRepository.BusFeatureRepository;
 import mini.projectt.BusReservation.repository.ownerRepository.BusRequestRepository;
 import mini.projectt.BusReservation.repository.ownerRepository.OwnerRepository;
+import mini.projectt.BusReservation.service.ImageKitService;
 
 import org.springframework.transaction.annotation.Transactional;
-
+import org.springframework.web.multipart.MultipartFile;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
@@ -40,6 +49,9 @@ private BusFeatureRepository busFeatureRepo;
 @Autowired
 private BusComplianceRepository busComplianceRepo;
 
+
+@Autowired
+private BusImageRepository busImageRepository;
 
     @Autowired
     private BusRepository busRepository;
@@ -59,29 +71,71 @@ private BusComplianceRepository busComplianceRepo;
     @Autowired
     private BusRequestRepository busRequestRepository;
 
+    @Autowired
+    private BusRequestDocumentRepository busRequestDocumentRepository;
+
+    @Autowired
+    private BusRequestImageRepository busRequestImageRepository;    
+
+    @Autowired
+    private ImageKitService imageKitService;
+
     /* =========================================================
        OWNER → BUS REQUEST (ADMIN APPROVAL FLOW)
        ========================================================= */
 
 
-       @Transactional(readOnly = true)
+    @Transactional(readOnly = true)
 public List<BusRequestResponseDTO> getAllBusRequests() {
 
     return busRequestRepository.findAll()
             .stream()
-            .map(req -> new BusRequestResponseDTO(
-                    req.getId(),
-                    req.getBusNo(),
-                    req.getBusName(),
-                    req.getBusType(),
-                    req.getSeatType(),
-                    req.getLayout(),
-                    req.getTotalSeats(),
-                    req.getOwner().getUser().getEmail(), // ✅ works now
-                    req.getStatus(),
-                    req.getAdminMessage(),
-                    req.getRequestedAt()
-            ))
+            .map(req -> {
+
+                List<BusImageDTO> images =
+                        busRequestImageRepository.findByBusRequest(req)
+                                .stream()
+                                .map(img -> new BusImageDTO(
+                                        img.getAngle(),
+                                        img.getImageUrl()
+                                ))
+                                .toList();
+
+                List<BusDocumentDTO> documents =
+                        busRequestDocumentRepository.findByBusRequest(req)
+                                .stream()
+                                .map(doc -> new BusDocumentDTO(
+                                        doc.getDocumentType(),
+                                        doc.getDocumentUrl()
+                                ))
+                                .toList();
+
+                return new BusRequestResponseDTO(
+                        req.getId(),
+
+                        // Bus
+                        req.getBusNo(),
+                        req.getBusName(),
+                        req.getBusType(),
+                        req.getSeatType(),
+                        req.getLayout(),
+                        req.getTotalSeats(),
+
+                        // Owner
+                        req.getOwner().getId(),
+                        req.getOwner().getUser().getName(),
+                        req.getOwner().getUser().getEmail(),
+
+                        // Status
+                        req.getStatus(),
+                        req.getAdminMessage(),
+                        req.getRequestedAt(),
+
+                        // Media
+                        images,
+                        documents
+                );
+            })
             .toList();
 }
 
@@ -101,19 +155,21 @@ public List<Bus> getOwnerBuses(String email) {
 }
 
 
-
+@Transactional(readOnly = true)
 public BusFullResponseDTO getBusFullDetails(Long busId, String ownerEmail) {
 
+    // 1️⃣ Validate user
     User user = userRepository.findByEmail(ownerEmail)
             .orElseThrow(() -> new RuntimeException("User not found"));
 
     Owner owner = ownerRepository.findByUser(user)
             .orElseThrow(() -> new RuntimeException("Owner not approved"));
 
+    // 2️⃣ Fetch bus
     Bus bus = busRepository.findById(busId)
             .orElseThrow(() -> new RuntimeException("Bus not found"));
 
-    // 🔒 OWNERSHIP CHECK (CRITICAL)
+    // 3️⃣ OWNERSHIP CHECK (CRITICAL SECURITY)
     if (!bus.getOwner().getId().equals(owner.getId())) {
         throw new RuntimeException("Unauthorized access to this bus");
     }
@@ -121,6 +177,7 @@ public BusFullResponseDTO getBusFullDetails(Long busId, String ownerEmail) {
     BusFeature feature = bus.getBusFeature();
     BusCompliance compliance = bus.getBusCompliance();
 
+    // 4️⃣ Return DTO
     return new BusFullResponseDTO(
             bus.getId(),
             bus.getBusNo(),
@@ -150,65 +207,136 @@ public BusFullResponseDTO getBusFullDetails(Long busId, String ownerEmail) {
 }
 
 
- @Transactional
-    public void submitBusRequest(String email, BusRequestDTO dto) {
 
-        User user = userRepository.findByEmail(email)
-                .orElseThrow(() -> new RuntimeException("User not found"));
+@Transactional
+public void submitBusRequest(
+        String email,
+        BusRequestDTO dto,
+        MultipartFile front,
+        MultipartFile back,
+        MultipartFile left,
+        MultipartFile right,
+        MultipartFile rc,
+        MultipartFile insurance
+) throws Exception {
 
-        Owner owner = ownerRepository.findByUser(user)
-                .orElseThrow(() -> new RuntimeException("Owner not approved"));
+    // 1️⃣ Create and save BusRequest (core logic)
+    BusRequest request = createBusRequest(email, dto);
 
-        BusRequest request = new BusRequest();
+    // 2️⃣ Upload images (ImageKit)
+    saveBusImage(request, front, "FRONT");
+    saveBusImage(request, back, "BACK");
+    saveBusImage(request, left, "LEFT");
+    saveBusImage(request, right, "RIGHT");
 
-        // ===== BASIC BUS INFO =====
-        request.setBusNo(dto.busNo());
-        request.setBusName(dto.busName());
-        request.setBusType(dto.busType());
-        request.setSeatType(dto.seatType());
-        request.setLayout(dto.layout());
-        request.setTotalSeats(dto.totalSeats());
-
-        // ===== OWNER & STATUS =====
-        request.setOwner(owner);
-        request.setStatus(RequestStatus.PENDING);
-        request.setRequestedAt(LocalDateTime.now());
-
-        // ===== FEATURES =====
-        request.setWifi(dto.wifi());
-        request.setChargingPoint(dto.chargingPoint());
-        request.setBlanket(dto.blanket());
-        request.setWaterBottle(dto.waterBottle());
-        request.setCctv(dto.cctv());
-        request.setGps(dto.gps());
-        request.setEmergencyExit(dto.emergencyExit());
-
-        // ===== COMPLIANCE =====
-        request.setRcNumber(dto.rcNumber());
-        request.setInsuranceNumber(dto.insuranceNumber());
-        request.setPermitType(dto.permitType());
-        request.setInsuranceExpiry(dto.insuranceExpiry());
-        request.setPermitExpiry(dto.permitExpiry());
-        request.setPollutionCertificate(dto.pollutionCertificate());
-
-        busRequestRepository.save(request);
-    } 
+    // 3️⃣ Upload documents (ImageKit)
+    saveBusDocument(request, rc, "RC");
+    saveBusDocument(request, insurance, "INSURANCE");
+}
 
 
 
+private void saveBusImage(BusRequest request, MultipartFile file, String angle)
+        throws Exception {
+
+    String url = imageKitService.upload(file, "/bus-images");
+
+    BusRequestImage image = new BusRequestImage();
+    image.setBusRequest(request);
+    image.setImageUrl(url);
+    image.setAngle(angle);
+
+    busRequestImageRepository.save(image);
+}
+
+private void saveBusDocument(BusRequest request, MultipartFile file, String type)
+        throws Exception {
+
+    String url = imageKitService.upload(file, "/bus-documents");
+
+    BusRequestDocument doc = new BusRequestDocument();
+    doc.setBusRequest(request);
+    doc.setDocumentUrl(url);
+    doc.setDocumentType(type);
+
+    busRequestDocumentRepository.save(doc);
+}
 
 
- @Transactional
+
+
+
+private BusRequest createBusRequest(String email, BusRequestDTO dto) {
+
+    // 1️⃣ Validate user
+    User user = userRepository.findByEmail(email)
+            .orElseThrow(() -> new RuntimeException("User not found"));
+
+    Owner owner = ownerRepository.findByUser(user)
+            .orElseThrow(() -> new RuntimeException("Owner not approved"));
+
+    // 2️⃣ Prevent duplicate requests
+    if (busRequestRepository.existsByBusNoAndStatus(
+            dto.busNo(), RequestStatus.PENDING)) {
+        throw new RuntimeException("Bus request already pending for this bus number");
+    }
+
+    // 3️⃣ Create request
+    BusRequest request = new BusRequest();
+
+    // ===== BASIC BUS INFO =====
+    request.setBusNo(dto.busNo());
+    request.setBusName(dto.busName());
+    request.setBusType(dto.busType());
+    request.setSeatType(dto.seatType());
+    request.setLayout(dto.layout());
+    request.setTotalSeats(dto.totalSeats());
+    request.setGenderRestrictedSeats(dto.genderRestrictedSeats());
+
+    // ===== OWNER & STATUS =====
+    request.setOwner(owner);
+    request.setStatus(RequestStatus.PENDING);
+    request.setRequestedAt(LocalDateTime.now());
+
+    // ===== FEATURES =====
+    request.setWifi(dto.wifi());
+    request.setChargingPoint(dto.chargingPoint());
+    request.setBlanket(dto.blanket());
+    request.setWaterBottle(dto.waterBottle());
+    request.setCctv(dto.cctv());
+    request.setGps(dto.gps());
+    request.setEmergencyExit(dto.emergencyExit());
+
+    // ===== COMPLIANCE =====
+    request.setRcNumber(dto.rcNumber());
+    request.setInsuranceNumber(dto.insuranceNumber());
+    request.setPermitType(dto.permitType());
+    request.setInsuranceExpiry(dto.insuranceExpiry());
+    request.setPermitExpiry(dto.permitExpiry());
+    request.setPollutionCertificate(dto.pollutionCertificate());
+
+    // 4️⃣ Save and return
+    return busRequestRepository.save(request);
+}
+
+
+
+
+@Transactional
 public void approveBus(Long requestId) {
 
     BusRequest req = busRequestRepository.findById(requestId)
-            .orElseThrow(() -> new RuntimeException("Request not found"));
+            .orElseThrow(() -> new RuntimeException("Bus request not found"));
 
     if (req.getStatus() != RequestStatus.PENDING) {
-        throw new RuntimeException("Request already processed");
+        throw new RuntimeException("Bus request already processed");
     }
 
-    // 1️⃣ Create Bus
+    if (busRepository.existsByBusNo(req.getBusNo())) {
+        throw new RuntimeException("Bus already exists with this number");
+    }
+
+    // 1️⃣ CREATE BUS
     Bus bus = new Bus();
     bus.setBusNo(req.getBusNo());
     bus.setBusName(req.getBusName());
@@ -218,13 +346,13 @@ public void approveBus(Long requestId) {
     bus.setTotalSeats(req.getTotalSeats());
     bus.setOwner(req.getOwner());
     bus.setActive(true);
+    bus.setStatus(BusStatus.ACTIVE);
 
     Bus savedBus = busRepository.save(bus);
 
-    // 2️⃣ SAVE FEATURES (Amenities)
+    // 2️⃣ FEATURES
     BusFeature feature = new BusFeature();
     feature.setBus(savedBus);
-
     feature.setWifi(req.isWifi());
     feature.setChargingPoint(req.isChargingPoint());
     feature.setBlanket(req.isBlanket());
@@ -232,46 +360,67 @@ public void approveBus(Long requestId) {
     feature.setCctv(req.isCctv());
     feature.setGps(req.isGps());
     feature.setEmergencyExit(req.isEmergencyExit());
-
     busFeatureRepo.save(feature);
 
-    // 3️⃣ SAVE COMPLIANCE (Documents)
+    // 3️⃣ COMPLIANCE
     BusCompliance compliance = new BusCompliance();
     compliance.setBus(savedBus);
-
     compliance.setRcNumber(req.getRcNumber());
     compliance.setInsuranceNumber(req.getInsuranceNumber());
     compliance.setPermitType(req.getPermitType());
     compliance.setInsuranceExpiry(req.getInsuranceExpiry());
     compliance.setPermitExpiry(req.getPermitExpiry());
     compliance.setPollutionCertificate(req.isPollutionCertificate());
-
     busComplianceRepo.save(compliance);
 
-    // 4️⃣ GENERATE SEATS
+    // 🔥🔥🔥 4️⃣ COPY IMAGES (THIS WAS MISSING EFFECTIVELY)
+    List<BusRequestImage> requestImages =
+            busRequestImageRepository.findByBusRequest(req);
+
+    for (BusRequestImage reqImg : requestImages) {
+
+        BusImage busImage = new BusImage();
+        busImage.setBus(savedBus);
+        busImage.setImageUrl(reqImg.getImageUrl());
+
+        // 🔥 NORMALIZE ANGLE (CRITICAL)
+        busImage.setAngle(reqImg.getAngle().toUpperCase());
+
+        busImageRepository.save(busImage);
+    }
+
+    // 5️⃣ GENERATE SEATS
     generateSeatsForBus(savedBus);
 
-    // 5️⃣ UPDATE REQUEST STATUS
+    // 6️⃣ UPDATE REQUEST
     req.setStatus(RequestStatus.APPROVED);
-    req.setAdminMessage("Bus approved");
+    req.setAdminMessage("Bus approved successfully");
+    busRequestRepository.save(req);
+}
+
+
+@Transactional
+public void denyBus(Long requestId, String reason) {
+
+    BusRequest req = busRequestRepository.findById(requestId)
+            .orElseThrow(() -> new RuntimeException("Bus request not found"));
+
+    if (req.getStatus() != RequestStatus.PENDING) {
+        throw new RuntimeException("Bus request already processed");
+    }
+
+    if (reason == null || reason.isBlank()) {
+        reason = "Rejected by admin";
+    }
+
+    req.setStatus(RequestStatus.REJECTED);
+    req.setAdminMessage(reason);
+
     busRequestRepository.save(req);
 }
 
 
 
-@Transactional
-public void denyBus(Long requestId, String reason) {
-    BusRequest req = busRequestRepository.findById(requestId)
-            .orElseThrow(() -> new RuntimeException("Bus request not found"));
-
-    if (req.getStatus() != RequestStatus.PENDING)
-        throw new RuntimeException("Already processed");
-
-    req.setStatus(RequestStatus.REJECTED);
-    req.setAdminMessage(reason);
-
-    busRequestRepository.save(req); // ✅ REQUIRED
-}
 
 
 

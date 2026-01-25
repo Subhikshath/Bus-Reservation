@@ -7,7 +7,10 @@ import mini.projectt.BusReservation.model.bus.Bus;
 import mini.projectt.BusReservation.model.trip.Trip;
 import mini.projectt.BusReservation.model.trip.TripSeat;
 
+import org.springframework.data.jpa.domain.Specification;
+import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
@@ -19,7 +22,16 @@ import java.util.List;
 import java.util.Optional;
 
 @Repository
-public interface TripRepository extends JpaRepository<Trip, Long> {
+public interface TripRepository extends JpaRepository<Trip, Long>,  JpaSpecificationExecutor<Trip> {
+
+
+   @EntityGraph(attributePaths = {
+    "bus",
+    "bus.images"
+})
+List<Trip> findAll(Specification<Trip> spec);
+
+
 
     boolean existsByBus_IdAndTravelDate(Long busId, LocalDate travelDate);
     boolean existsByBus_IdAndTripType(Long busId, TripType tripType);

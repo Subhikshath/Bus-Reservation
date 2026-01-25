@@ -11,6 +11,7 @@ import mini.projectt.BusReservation.enums.TripType;
 import mini.projectt.BusReservation.repository.*;
 import mini.projectt.BusReservation.repository.ownerRepository.TripInstanceRepository;
 import mini.projectt.BusReservation.service.ownerService.TripInstanceService;
+import mini.projectt.BusReservation.service.payment.MockRefundService;
 import mini.projectt.BusReservation.service.seat.GenderRestrictionValidator;
 
 import org.apache.commons.lang3.RandomStringUtils;
@@ -23,6 +24,8 @@ import mini.projectt.BusReservation.model.auth.User;
 import mini.projectt.BusReservation.model.booking.Bookings;
 import mini.projectt.BusReservation.model.bus.Bus;
 import mini.projectt.BusReservation.model.bus.BusSeat;
+import mini.projectt.BusReservation.model.payment.Refund;
+import mini.projectt.BusReservation.model.seat.SeatChangeHistory;
 import mini.projectt.BusReservation.model.trip.Trip;
 import mini.projectt.BusReservation.model.trip.TripInstance;
 import mini.projectt.BusReservation.model.trip.TripSeat;
@@ -43,6 +46,10 @@ private BusSeatRepository busSeatRepository;
     @Autowired
     private   TripSeatRepository tripSeatRepository;
 
+@Autowired
+private MockRefundService mockRefundService;
+
+
     private final BookingRepository bookingRepository;
     private final UserRepository userRepository;
     private final TripRepository tripRepository;
@@ -54,10 +61,14 @@ private GenderRestrictionValidator genderValidator;
 
     @Autowired
     private PricingService pricingService;
+    @Autowired
+    private SeatChangeHistoryRepository seatChangeHistoryRepository;
+
 
 
     @PersistenceContext
     private EntityManager entityManager;
+
 
 
 
@@ -817,7 +828,7 @@ public Map<String, Object> bookSeatGroup(
      * Supports canceling all seats or selected seats
      * Updates trip seat counts correctly
      */
- @Transactional
+@Transactional
 public Map<String, Object> cancelSeatsByBookingCode(
         String bookingCode,
         List<String> seatNumbers
@@ -831,28 +842,25 @@ public Map<String, Object> cancelSeatsByBookingCode(
             bookingRepository.findAllByBookingCode(bookingCode);
 
     if (bookings.isEmpty()) {
-        return Map.of("success", false, "message", "Invalid booking code: " + bookingCode);
+        return Map.of("success", false, "message", "Booking not found");
     }
 
-    List<Map<String, Object>> cancelledSeats = new ArrayList<>();
-    TripInstance instance = null;
-    int cancelledCount = 0;
-
-    boolean isPartialCancel =
+    boolean partialCancel =
             seatNumbers != null && !seatNumbers.isEmpty();
+
+    List<Map<String, Object>> cancelledSeats = new ArrayList<>();
+    double refundAmount = 0;
+    int cancelledCount = 0;
+    TripInstance instance = null;
 
     for (Bookings booking : bookings) {
 
-        if (isPartialCancel && !seatNumbers.contains(booking.getSeatNumber())) {
+        if (partialCancel &&
+                !seatNumbers.contains(booking.getSeatNumber())) {
             continue;
         }
 
         if (!"BOOKED".equalsIgnoreCase(booking.getStatus())) {
-            cancelledSeats.add(Map.of(
-                    "seatNumber", booking.getSeatNumber(),
-                    "success", false,
-                    "message", "Already cancelled"
-            ));
             continue;
         }
 
@@ -861,40 +869,152 @@ public Map<String, Object> cancelSeatsByBookingCode(
         TripSeat seat = booking.getTripSeat();
         seat.markAsAvailable();
 
+        refundAmount += booking.getPrice();
+        cancelledCount++;
+
         bookingRepository.save(booking);
         tripSeatRepository.save(seat);
 
         instance = booking.getTripInstance();
-        cancelledCount++;
 
         cancelledSeats.add(Map.of(
                 "seatNumber", booking.getSeatNumber(),
-                "status", "CANCELLED",
-                "success", true
+                "refund", booking.getPrice(),
+                "status", "CANCELLED"
         ));
     }
 
-    if (isPartialCancel && cancelledCount == 0) {
+    if (cancelledCount == 0) {
         return Map.of(
                 "success", false,
                 "message", "No valid seats selected for cancellation"
         );
     }
 
-    if (instance != null && cancelledCount > 0) {
-        instance.setAvailableSeats(instance.getAvailableSeats() + cancelledCount);
-        instance.setRemainingSeats(instance.getRemainingSeats() + cancelledCount);
+    // ✅ Update seat counts
+    if (instance != null) {
+        instance.setAvailableSeats(
+                instance.getAvailableSeats() + cancelledCount
+        );
+        instance.setRemainingSeats(
+                instance.getRemainingSeats() + cancelledCount
+        );
         tripInstanceRepository.save(instance);
     }
+
+    // 💰 MOCK REFUND
+    Refund refund =
+            mockRefundService.processRefund(
+                    bookingCode,
+                    refundAmount
+            );
 
     return Map.of(
             "success", true,
             "bookingCode", bookingCode,
+            "cancelledSeats", cancelledSeats,
             "cancelledCount", cancelledCount,
-            "cancelledSeats", cancelledSeats
+            "refundAmount", refundAmount,
+            "refundTransactionId", refund.getRefundTransactionId(),
+            "refundedAt", refund.getRefundedAt()
     );
 }
 
+
+// change seat
+
+
+@Transactional
+public Map<String, Object> changeSeat(
+        String bookingCode,
+        String oldSeatNumber,
+        String newSeatNumber,
+        Long userId
+) {
+
+    Bookings booking = bookingRepository
+            .findByBookingCodeAndSeatNumber(bookingCode, oldSeatNumber)
+            .orElseThrow(() ->
+                    new NoSuchElementException("Booking not found"));
+
+    if (!booking.getUser().getId().equals(userId)) {
+        return Map.of("success", false, "message", "Unauthorized");
+    }
+
+    LocalDateTime now = LocalDateTime.now();
+
+    if (booking.getDepartureTime().isBefore(now)) {
+        return Map.of(
+                "success", false,
+                "message", "Cannot change seat after trip start"
+        );
+    }
+
+    TripInstance instance = booking.getTripInstance();
+    Trip trip = booking.getTrip();
+    Bus bus = trip.getBus();
+
+    // 🔐 Lock new seat
+    TripSeat newSeat = tripSeatRepository
+            .findByTripInstanceAndSeatNumberForUpdate(
+                    instance.getId(), newSeatNumber
+            )
+            .orElseThrow(() ->
+                    new NoSuchElementException("New seat not found"));
+
+    if (newSeat.getStatus() != SeatStatus.AVAILABLE) {
+        return Map.of("success", false, "message", "Seat not available");
+    }
+
+    genderValidator.validate(newSeat, booking.getPassengerGender());
+
+    // 🔄 Release old seat
+    TripSeat oldSeat = booking.getTripSeat();
+    oldSeat.markAsAvailable();
+    tripSeatRepository.save(oldSeat);
+
+    // 🔒 Book new seat
+    newSeat.markAsBooked(
+            booking.getPassengerGender(),
+            userId,
+            booking.getTravelDate()
+    );
+    tripSeatRepository.save(newSeat);
+
+    // 🔁 Update booking
+    booking.setSeatNumber(newSeatNumber);
+    booking.setTripSeat(newSeat);
+    bookingRepository.save(booking);
+
+    // 🧾 Save seat change history
+    SeatChangeHistory history = new SeatChangeHistory();
+    history.setBookingCode(bookingCode);
+    history.setUserId(userId);
+    history.setUserName(booking.getUser().getName());
+
+    history.setBusId(bus.getId());
+    history.setBusName(bus.getBusName());
+
+    history.setTripId(trip.getId());
+    history.setSource(trip.getSource());
+    history.setDestination(trip.getDestination());
+
+    history.setTravelDate(booking.getTravelDate());
+    history.setOldSeatNumber(oldSeatNumber);
+    history.setNewSeatNumber(newSeatNumber);
+    history.setChangedAt(now);
+    history.setStatus("SUCCESS");
+
+    seatChangeHistoryRepository.save(history);
+
+    return Map.of(
+            "success", true,
+            "bookingCode", bookingCode,
+            "oldSeat", oldSeatNumber,
+            "newSeat", newSeatNumber,
+            "changedAt", now
+    );
+}
 
 
     /* ---------------- ADMIN RELEASE ---------------- */

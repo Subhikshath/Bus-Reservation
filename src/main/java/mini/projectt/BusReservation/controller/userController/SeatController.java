@@ -5,6 +5,7 @@ import mini.projectt.BusReservation.model.trip.TripSeat;
 import mini.projectt.BusReservation.service.SeatService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 import java.time.LocalDate;
@@ -313,27 +314,63 @@ public ResponseEntity<Map<String, Object>> bookSeatGroup(
     /* ---------------- CANCEL ---------------- */
   @DeleteMapping("/cancel")
 public ResponseEntity<Map<String, Object>> cancelSeatsByBookingCode(
-        @RequestBody Map<String, Object> request) {
+        @RequestBody Map<String, Object> request
+) {
 
-    if (request == null || !request.containsKey("bookingCode")) {
-        return ResponseEntity.badRequest()
-                .body(Map.of("success", false, "message", "Missing bookingCode"));
+    if (!request.containsKey("bookingCode")) {
+        return ResponseEntity.badRequest().body(
+                Map.of("success", false, "message", "bookingCode is required")
+        );
     }
 
     String bookingCode = request.get("bookingCode").toString();
 
-    List<String> seatNumbers = request.containsKey("seatNumbers")
-            ? (List<String>) request.get("seatNumbers")
-            : null;
+    List<String> seatNumbers =
+            request.containsKey("seatNumbers")
+                    ? (List<String>) request.get("seatNumbers")
+                    : null;
 
     return ResponseEntity.ok(
-            seatService.cancelSeatsByBookingCode(bookingCode, seatNumbers)
+            seatService.cancelSeatsByBookingCode(
+                    bookingCode,
+                    seatNumbers
+            )
+    );
+}
+
+
+/*  --------------------- change seat -------------- */
+
+@PostMapping("/change-seat")
+public ResponseEntity<?> changeSeat(
+        @RequestBody Map<String, Object> req
+) {
+
+    if (!req.containsKey("bookingCode")
+            || !req.containsKey("oldSeatNumber")
+            || !req.containsKey("newSeatNumber")
+            || !req.containsKey("userId")) {
+
+        return ResponseEntity.badRequest().body(
+                Map.of("success", false, "message", "Missing required fields")
+        );
+    }
+
+    return ResponseEntity.ok(
+            seatService.changeSeat(
+                    req.get("bookingCode").toString(),
+                    req.get("oldSeatNumber").toString(),
+                    req.get("newSeatNumber").toString(),
+                    ((Number) req.get("userId")).longValue()
+            )
     );
 }
 
 
     /* ---------------- ADMIN RELEASE ---------------- */
-    @DeleteMapping("/admin/release")
+
+ @PreAuthorize("hasAuthority('ROLE_OWNER')")
+     @DeleteMapping("/admin/release")
     public ResponseEntity<Map<String, Object>> releaseSeatAdmin(@RequestBody Map<String, Object> request) {
         try {
             if (request == null || !request.containsKey("seatId")) {

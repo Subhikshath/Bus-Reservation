@@ -4,6 +4,7 @@ import jakarta.transaction.Transactional;
 import mini.projectt.BusReservation.dto.adminDTO.TripDTO;
 import mini.projectt.BusReservation.enums.BusStatus;
 import mini.projectt.BusReservation.enums.OwnerStatus;
+import mini.projectt.BusReservation.enums.TripStatus;
 import mini.projectt.BusReservation.enums.TripType;
 import mini.projectt.BusReservation.model.booking.Bookings;
 import mini.projectt.BusReservation.model.bus.Bus;
@@ -197,14 +198,38 @@ public class TripService {
     /* =================== ADMIN REQUEST FLOW =================== */
 
     @Transactional
-    public Trip addTripFromRequest(TripDTO dto, Bus bus) {
+public Trip addTripFromRequest(TripDTO dto, Bus bus) {
 
-        if (bus == null) {
-            throw new RuntimeException("Bus not attached to request");
-        }
+    Trip trip = new Trip();
 
-        return createTrip(dto, bus);
+    trip.setBus(bus);
+    trip.setSource(dto.getSource());
+    trip.setDestination(dto.getDestination());
+    trip.setDepartureTime(dto.getDepartureTime());
+    trip.setArrivalTime(dto.getArrivalTime());
+    trip.setPrice(dto.getPrice());
+    trip.setTripType(dto.getTripType());
+    trip.setStatus(TripStatus.ACTIVE);
+
+    // 🔥🔥🔥 THIS IS THE FIX 🔥🔥🔥
+    int totalSeats = bus.getTotalSeats();
+    trip.setAvailableSeats(totalSeats);
+    trip.setRemainingSeats(totalSeats);
+
+    // ONE_TIME trip
+    if (dto.getTripType() == TripType.ONE_TIME) {
+        trip.setTravelDate(dto.getTravelDate());
     }
+
+    // DAILY trip
+    if (dto.getTripType() == TripType.DAILY) {
+        trip.setStartDate(dto.getstartDate());
+        trip.setEndDate(dto.getendDate());
+    }
+
+    return tripRepository.save(trip);
+}
+
 
     /* =================== INTERNAL HELPER =================== */
 

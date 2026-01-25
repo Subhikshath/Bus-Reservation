@@ -3,14 +3,18 @@ package mini.projectt.BusReservation.service.userService;
 import mini.projectt.BusReservation.dto.RegisterUserDTO;
 import mini.projectt.BusReservation.dto.UpdateUserProfileDTO;
 import mini.projectt.BusReservation.dto.adminDTO.RegisterAdminDTO;
+import mini.projectt.BusReservation.model.auth.OtpVerification;
 import mini.projectt.BusReservation.model.auth.User;
 import mini.projectt.BusReservation.repository.BookingRepository;
+import mini.projectt.BusReservation.repository.OtpRepository;
 import mini.projectt.BusReservation.repository.UserRepository;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 
+import java.time.LocalDateTime;
 import java.util.Optional;
+import java.util.Random;
 
 @Service
 public class UserService {
@@ -166,6 +170,9 @@ public class UserService {
 
     return userRepository.save(user);
 }
+
+
+
 
 
 }

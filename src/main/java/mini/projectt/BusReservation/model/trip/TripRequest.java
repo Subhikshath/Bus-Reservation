@@ -2,14 +2,13 @@ package mini.projectt.BusReservation.model.trip;
 
 import jakarta.persistence.*;
 import lombok.Getter;
-import lombok.Setter;
 import lombok.NoArgsConstructor;
+import lombok.Setter;
 import mini.projectt.BusReservation.enums.TripRequestType;
 import mini.projectt.BusReservation.model.audit.BaseAuditEntity;
 import mini.projectt.BusReservation.model.bus.Bus;
 import mini.projectt.BusReservation.model.enums.RequestStatus;
 import mini.projectt.BusReservation.model.owner.Owner;
-
 
 @Entity
 @Table(name = "trip_requests")
@@ -34,11 +33,11 @@ public class TripRequest extends BaseAuditEntity {
     private Bus bus;
 
     /* ================= TARGET TRIP =================
-       NULL for ADD
-       NOT NULL for UPDATE / PATCH / DELETE
+       NULL → ADD
+       NOT NULL → UPDATE / PATCH / DELETE
     */
     @ManyToOne(fetch = FetchType.LAZY)
-    @JoinColumn(name = "trip_id", nullable = true)
+    @JoinColumn(name = "trip_id")
     private Trip trip;
 
     /* ================= REQUEST TYPE ================= */
@@ -47,10 +46,15 @@ public class TripRequest extends BaseAuditEntity {
     private TripRequestType requestType;
 
     /* ================= PAYLOAD =================
-       JSON snapshot of TripDTO or PATCH map
+       🔥 MUST BE LONGTEXT
+       Stores JSON snapshot of TripDTO
     */
     @Lob
-    @Column(name = "request_payload", nullable = false)
+    @Column(
+        name = "request_payload",
+        nullable = false,
+        columnDefinition = "LONGTEXT"
+    )
     private String payload;
 
     /* ================= STATUS ================= */
