@@ -1,4 +1,4 @@
-package mini.projectt.BusReservation.service;
+package mini.projectt.BusReservation.service.pricing;
 
 import mini.projectt.BusReservation.model.bus.Bus;
 import mini.projectt.BusReservation.model.pricing.HolidayPricing;

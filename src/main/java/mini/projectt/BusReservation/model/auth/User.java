@@ -56,4 +56,8 @@ private String email;
 
     @Pattern(regexp = "^[0-9]{10}$", message = "Secondary phone must be 10 digits")
     private String secondaryPhone;
+
+    @Column(nullable = false)
+private boolean emailVerified = false;
+
 }

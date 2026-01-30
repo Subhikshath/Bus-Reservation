@@ -5,9 +5,9 @@ import mini.projectt.BusReservation.dto.ownerDTO.OwnerDashboardDTO;
 import mini.projectt.BusReservation.model.bus.Bus;
 import mini.projectt.BusReservation.model.trip.Trip;
 import mini.projectt.BusReservation.repository.ownerRepository.OwnerRepository;
+import mini.projectt.BusReservation.service.authService.AuthService;
 import mini.projectt.BusReservation.service.ownerService.BusService;
 import mini.projectt.BusReservation.service.ownerService.TripService;
-import mini.projectt.BusReservation.service.userService.UserService;
 
 // import org.apache.tomcat.util.net.openssl.ciphers.Authentication;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -35,7 +35,7 @@ public class AdminController {
     private TripService tripService;
 
     @Autowired
-    private UserService userService;
+    private AuthService userService;
 
     // =================== BUS MANAGEMENT ===================
 
